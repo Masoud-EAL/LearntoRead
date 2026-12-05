@@ -819,6 +819,22 @@
   #speaking-groups .convo-pattern-hint {
     color: #000; font-size: clamp(1.1rem, 1.4vw + 0.65rem, 1.6rem);
   }
+  /* The question's speaker lines up with the question, at the top of the row,
+     so the answer's own smaller speaker below reads as a separate button. */
+  #speaking-groups .sentence-row { align-items: flex-start; }
+  #speaking-groups .sentence-row > .sentence-play-btn { margin-top: -4px; }
+  .convo-answer-tail { white-space: nowrap; }
+  .convo-answer-play-btn {
+    display: inline-flex; align-items: center; justify-content: center;
+    vertical-align: middle; margin: -6px 0 -4px 10px;
+    width: 36px; height: 36px; border-radius: 50%; border: none; padding: 0;
+    background: linear-gradient(135deg, var(--accent2), #2d6cbf);
+    color: white; font-size: 0.95rem; font-style: normal; line-height: 1;
+    cursor: pointer; box-shadow: 0 2px 5px rgba(74,144,217,0.3);
+    transition: transform 0.15s;
+  }
+  .convo-answer-play-btn:hover { transform: scale(1.1); }
+  .convo-answer-play-btn.speaking { animation: pulse 0.6s ease-in-out infinite alternate; }
 
   /* Speaking Practice overlay — model answer reveal */
   .convo-model-answer {
@@ -4162,7 +4178,30 @@ function buildConversation() {
       text.appendChild(makeConvoTranslation(item.q));
       var patternEl = document.createElement('div');
       patternEl.className = 'convo-pattern-hint';
-      patternEl.textContent = item.pattern;
+      // A smaller speaker sits at the end of the answer. It reads David's
+      // answer, not the pattern, because a pattern like "My name is ______."
+      // has a gap in it that cannot be spoken. The last word goes in with the
+      // button so the button never ends up alone on a line.
+      var answer = item.pattern;
+      var cut = answer.lastIndexOf(' ');
+      patternEl.appendChild(document.createTextNode(answer.slice(0, cut + 1)));
+      var tail = document.createElement('span');
+      tail.className = 'convo-answer-tail';
+      tail.appendChild(document.createTextNode(answer.slice(cut + 1)));
+      var ansBtn = document.createElement('button');
+      ansBtn.className = 'convo-answer-play-btn';
+      ansBtn.innerHTML = '🔊';
+      ansBtn.title = 'Hear the answer';
+      ansBtn.setAttribute('aria-label', 'Hear the answer');
+      ansBtn.onclick = (function(it, b) {
+        return function() {
+          var say = getModelAnswer(it);
+          if (it.model2) say += ' ' + it.model2;
+          speakSentence(say, b);
+        };
+      })(item, ansBtn);
+      tail.appendChild(ansBtn);
+      patternEl.appendChild(tail);
       text.appendChild(patternEl);
       // Translation directly after the answer (pattern).
       text.appendChild(makeConvoTranslation(item.pattern));
