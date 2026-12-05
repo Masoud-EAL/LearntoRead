@@ -1256,7 +1256,12 @@
   }
   .lang-picker-item:hover, .lang-picker-item:focus-visible { background: #f0f4ff; outline: none; }
   .lang-picker-item[aria-selected="true"] { background: #e4eaff; color: var(--accent2); }
-  .lang-flag { display: inline-flex; width: 1.4em; justify-content: center; flex-shrink: 0; }
+  .lang-flag {
+    display: inline-flex; width: 1.4em; justify-content: center; flex-shrink: 0;
+    font-family: 'Apple Color Emoji','Segoe UI Emoji','Noto Color Emoji',sans-serif;
+  }
+  .flag-ir-emoji { background-size: 100% 100%; background-repeat: no-repeat; }
+  .flag-ir-hold { visibility: hidden; }
   /* Green, white and red with nothing in the middle: the colours of Iran
      without the emblem many learners do not accept. */
   .flag-ir {
@@ -2101,13 +2106,110 @@ const LANG_FONT = {
 
 /* The language picker: a button and list drawn over the hidden select, so
    Persian can carry a plain green, white and red flag, which no emoji is. */
-var FLAG_IR = '<svg class="flag-ir" viewBox="0 0 30 20" aria-hidden="true">' +
+
+/* Every other flag in the list is the device's own emoji, which on an iPhone
+   is a waving flag with a curve and shading, and differs again on Android. To
+   match it exactly, the plain flag is made from the device's own emoji: Sierra
+   Leone's flag is three plain bands, green, white and blue, in the same waving
+   shape as every other flag, so it is recoloured to the green, white and red of
+   the device's own Iran flag. The recolouring is one linear map in RGB, so the
+   shading and the soft edges between the bands carry over as they are. Where
+   flags are not drawn as pictures (Windows shows letters) it falls back to a
+   flat drawing of the three bands. */
+var FLAG_EMOJI_FONT = "'Apple Color Emoji','Segoe UI Emoji','Noto Color Emoji',sans-serif";
+var FLAG_IR_FLAT = '<svg class="flag-ir" viewBox="0 0 30 20" aria-hidden="true">' +
   '<rect width="30" height="20" fill="#fff"/><rect width="30" height="6.67" fill="#239f40"/>' +
   '<rect y="13.33" width="30" height="6.67" fill="#da0000"/></svg>';
+var flagIrHTML = null;
+
+function makePlainIranFlag() {
+  try {
+    var px = 96;
+    var c = document.createElement('canvas');
+    var x = c.getContext('2d', { willReadFrequently: true });
+    x.font = px + 'px ' + FLAG_EMOJI_FONT;
+    var m = x.measureText('🇸🇱');
+    var asc = m.fontBoundingBoxAscent, desc = m.fontBoundingBoxDescent;
+    var w = Math.ceil(m.width);
+    if (!w || !asc) return null;
+    var h = Math.ceil(asc + desc);
+    c.width = w; c.height = h;
+    x.font = px + 'px ' + FLAG_EMOJI_FONT;
+    x.textBaseline = 'alphabetic';
+    var grab = function(ch) {
+      x.clearRect(0, 0, w, h);
+      x.fillText(ch, 0, asc);
+      return x.getImageData(0, 0, w, h);
+    };
+    // The colour at the middle of each band, in a column well clear of the
+    // emblem, found from where the flag itself starts and ends in that column.
+    var bands = function(img) {
+      var cx = Math.round(w * 0.15), top = -1, bot = -1;
+      for (var y = 0; y < h; y++) {
+        if (img.data[(y * w + cx) * 4 + 3] > 200) { if (top < 0) top = y; bot = y; }
+      }
+      if (top < 0 || bot - top < 12) return null;
+      var span = bot - top + 1;
+      return [1 / 6, 1 / 2, 5 / 6].map(function(f) {
+        var yy = Math.round(top + span * f), sum = [0, 0, 0], n = 0;
+        for (var dy = -1; dy <= 1; dy++) for (var dx = -1; dx <= 1; dx++) {
+          var i = ((yy + dy) * w + cx + dx) * 4;
+          sum[0] += img.data[i]; sum[1] += img.data[i + 1]; sum[2] += img.data[i + 2]; n++;
+        }
+        return sum.map(function(v) { return v / n; });
+      });
+    };
+    var sl = grab('🇸🇱');
+    var S = bands(sl), T = bands(grab('🇮🇷'));
+    if (!S || !T) return null;
+    var isGreen = function(c) { return c[1] > c[0] + 25 && c[1] > c[2] + 10; };
+    var isWhite = function(c) { return Math.min(c[0], c[1], c[2]) > 170; };
+    if (!isGreen(S[0]) || !isWhite(S[1]) || !(S[2][2] > S[2][0] + 40)) return null;
+    if (!isGreen(T[0]) || !isWhite(T[1]) || !(T[2][0] > T[2][1] + 60)) return null;
+    // M sends Sierra Leone's green, white and blue to Iran's green, white and
+    // red: M = T * inverse(S), with the three colours as columns.
+    var a = S[0], b = S[1], d = S[2];
+    var col = function(i) { return [a[i], b[i], d[i]]; };
+    var r0 = col(0), r1 = col(1), r2 = col(2);
+    var det = r0[0] * (r1[1] * r2[2] - r1[2] * r2[1]) - r0[1] * (r1[0] * r2[2] - r1[2] * r2[0]) + r0[2] * (r1[0] * r2[1] - r1[1] * r2[0]);
+    if (Math.abs(det) < 1) return null;
+    var inv = [
+      [(r1[1] * r2[2] - r1[2] * r2[1]) / det, (r0[2] * r2[1] - r0[1] * r2[2]) / det, (r0[1] * r1[2] - r0[2] * r1[1]) / det],
+      [(r1[2] * r2[0] - r1[0] * r2[2]) / det, (r0[0] * r2[2] - r0[2] * r2[0]) / det, (r0[2] * r1[0] - r0[0] * r1[2]) / det],
+      [(r1[0] * r2[1] - r1[1] * r2[0]) / det, (r0[1] * r2[0] - r0[0] * r2[1]) / det, (r0[0] * r1[1] - r0[1] * r1[0]) / det]
+    ];
+    var M = [0, 1, 2].map(function(i) {
+      return [0, 1, 2].map(function(j) {
+        return T[0][i] * inv[0][j] + T[1][i] * inv[1][j] + T[2][i] * inv[2][j];
+      });
+    });
+    var px4 = sl.data;
+    for (var k = 0; k < px4.length; k += 4) {
+      if (!px4[k + 3]) continue;
+      var r = px4[k], g = px4[k + 1], bl = px4[k + 2];
+      for (var ch = 0; ch < 3; ch++) {
+        var v = M[ch][0] * r + M[ch][1] * g + M[ch][2] * bl;
+        px4[k + ch] = v < 0 ? 0 : v > 255 ? 255 : v;
+      }
+    }
+    x.putImageData(sl, 0, 0);
+    // The picture covers exactly the box a flag emoji takes in the line: an
+    // invisible flag holds the place, and the picture is its background.
+    return '<span class="flag-ir-box"><span class="flag-ir-emoji" style="background-image:url(' +
+      c.toDataURL() + ')"><span class="flag-ir-hold">🇸🇱</span></span></span>';
+  } catch (e) {
+    return null;
+  }
+}
+
+function plainIranFlag() {
+  if (flagIrHTML === null) flagIrHTML = makePlainIranFlag() || FLAG_IR_FLAT;
+  return flagIrHTML;
+}
 
 function langOptionParts(opt) {
   var m = opt.textContent.match(/^(\p{RI}\p{RI}|🌐)\s*(.*)$/u);
-  var flag = m ? m[1] : (opt.value === 'fa-IR' ? FLAG_IR : '');
+  var flag = m ? m[1] : (opt.value === 'fa-IR' ? plainIranFlag() : '');
   return { flag: flag, text: m ? m[2] : opt.textContent };
 }
 
