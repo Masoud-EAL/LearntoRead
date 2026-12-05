@@ -819,18 +819,22 @@
   #speaking-groups .convo-pattern-hint {
     color: #000; font-size: clamp(1.1rem, 1.4vw + 0.65rem, 1.6rem);
   }
-  /* The question's speaker lines up with the question, at the top of the row,
-     so the answer's own smaller speaker below reads as a separate button. */
-  #speaking-groups .sentence-row { align-items: flex-start; }
-  #speaking-groups .sentence-row > .sentence-play-btn { margin-top: -4px; }
-  .convo-answer-tail { white-space: nowrap; }
+  /* Each Speaking row is two lines, question then answer, and each line has
+     its own speaker on the right. The answer's smaller speaker is centred in
+     a slot as wide as the question's, so the two sit in one neat column. */
+  .convo-row { flex-direction: column; align-items: stretch; gap: 6px; }
+  .convo-line { display: flex; align-items: center; gap: 14px; }
+  .convo-line .convo-pattern-hint { margin-top: 0; }
+  .convo-btn-slot {
+    width: clamp(44px, 3.4vw, 56px); flex-shrink: 0;
+    display: flex; justify-content: center;
+  }
   .convo-answer-play-btn {
-    display: inline-flex; align-items: center; justify-content: center;
-    vertical-align: middle; margin: -6px 0 -4px 10px;
+    display: flex; align-items: center; justify-content: center;
     width: 36px; height: 36px; border-radius: 50%; border: none; padding: 0;
-    background: linear-gradient(135deg, var(--accent2), #2d6cbf);
-    color: white; font-size: 0.95rem; font-style: normal; line-height: 1;
-    cursor: pointer; box-shadow: 0 2px 5px rgba(74,144,217,0.3);
+    background: white; color: var(--accent2);
+    box-shadow: inset 0 0 0 2px var(--accent2);
+    font-size: 0.95rem; line-height: 1; cursor: pointer;
     transition: transform 0.15s;
   }
   .convo-answer-play-btn:hover { transform: scale(1.1); }
@@ -4168,26 +4172,41 @@ function buildConversation() {
     card.appendChild(header);
 
     group.items.forEach(function(item) {
+      // Two lines, each with its own speaker in a column on the right: the
+      // question with the large one, the answer with a smaller one under it.
       var row = document.createElement('div');
-      row.className = 'sentence-row';
+      row.className = 'sentence-row convo-row';
 
-      var text = document.createElement('div');
-      text.className = 'sentence-text';
-      text.appendChild(document.createTextNode(item.q));
+      var qLine = document.createElement('div');
+      qLine.className = 'convo-line';
+      var qText = document.createElement('div');
+      qText.className = 'sentence-text';
+      qText.appendChild(document.createTextNode(item.q));
       // Translation directly after the question.
-      text.appendChild(makeConvoTranslation(item.q));
+      qText.appendChild(makeConvoTranslation(item.q));
+      var playBtn = document.createElement('button');
+      playBtn.className = 'sentence-play-btn';
+      playBtn.innerHTML = '🔊';
+      playBtn.title = 'Hear this question';
+      playBtn.setAttribute('aria-label', 'Hear this question');
+      playBtn.onclick = (function(q, b) {
+        return function() { speakSentence(q, b); };
+      })(item.q, playBtn);
+      qLine.appendChild(qText);
+      qLine.appendChild(playBtn);
+
+      var aLine = document.createElement('div');
+      aLine.className = 'convo-line';
+      var aText = document.createElement('div');
+      aText.className = 'sentence-text';
       var patternEl = document.createElement('div');
       patternEl.className = 'convo-pattern-hint';
-      // A smaller speaker sits at the end of the answer. It reads David's
-      // answer, not the pattern, because a pattern like "My name is ______."
-      // has a gap in it that cannot be spoken. The last word goes in with the
-      // button so the button never ends up alone on a line.
-      var answer = item.pattern;
-      var cut = answer.lastIndexOf(' ');
-      patternEl.appendChild(document.createTextNode(answer.slice(0, cut + 1)));
-      var tail = document.createElement('span');
-      tail.className = 'convo-answer-tail';
-      tail.appendChild(document.createTextNode(answer.slice(cut + 1)));
+      patternEl.textContent = item.pattern;
+      aText.appendChild(patternEl);
+      // Translation directly after the answer (pattern).
+      aText.appendChild(makeConvoTranslation(item.pattern));
+      // It reads David's answer, not the pattern, because a pattern like
+      // "My name is ______." has a gap in it that cannot be spoken.
       var ansBtn = document.createElement('button');
       ansBtn.className = 'convo-answer-play-btn';
       ansBtn.innerHTML = '🔊';
@@ -4200,23 +4219,14 @@ function buildConversation() {
           speakSentence(say, b);
         };
       })(item, ansBtn);
-      tail.appendChild(ansBtn);
-      patternEl.appendChild(tail);
-      text.appendChild(patternEl);
-      // Translation directly after the answer (pattern).
-      text.appendChild(makeConvoTranslation(item.pattern));
+      var ansSlot = document.createElement('div');
+      ansSlot.className = 'convo-btn-slot';
+      ansSlot.appendChild(ansBtn);
+      aLine.appendChild(aText);
+      aLine.appendChild(ansSlot);
 
-      var playBtn = document.createElement('button');
-      playBtn.className = 'sentence-play-btn';
-      playBtn.innerHTML = '🔊';
-      playBtn.title = 'Hear this question';
-      playBtn.setAttribute('aria-label', 'Hear this question');
-      playBtn.onclick = (function(q, b) {
-        return function() { speakSentence(q, b); };
-      })(item.q, playBtn);
-
-      row.appendChild(text);
-      row.appendChild(playBtn);
+      row.appendChild(qLine);
+      row.appendChild(aLine);
       card.appendChild(row);
     });
 
