@@ -1231,6 +1231,38 @@
     cursor: pointer; outline: none; margin-left: 12px;
   }
   .lang-select:focus { border-color: var(--accent2); }
+  .lang-picker { position: relative; display: inline-block; margin-left: 12px; }
+  .lang-picker-btn {
+    margin-left: 0; display: inline-flex; align-items: center; gap: 10px;
+    min-height: 32px; padding: 4px 12px 4px 18px;
+  }
+  #langPickerLabel { display: inline-flex; align-items: center; gap: 6px; }
+  .lang-picker-chev { width: 12px; height: 8px; flex-shrink: 0; }
+  .lang-picker-btn[aria-expanded="true"] { border-color: var(--accent2); }
+  .lang-picker-list {
+    position: absolute; top: calc(100% + 6px); left: 50%; transform: translateX(-50%);
+    z-index: 205; min-width: 250px; max-height: 60vh; overflow-y: auto;
+    background: white; border-radius: 16px; padding: 6px;
+    border: 2px solid var(--light); box-shadow: 0 8px 28px rgba(0,0,0,0.18);
+    display: flex; flex-direction: column;
+  }
+  .lang-picker-list[hidden] { display: none; }
+  .lang-picker-item {
+    display: flex; align-items: center; gap: 12px; min-height: 48px;
+    padding: 8px 14px; border: none; border-radius: 12px; background: none;
+    font-family: 'Nunito','Noto Sans Arabic','Noto Sans SC','Noto Sans Khmer','Noto Sans Myanmar','Noto Sans Devanagari',sans-serif;
+    font-size: 1rem; font-weight: 700; color: var(--dark); text-align: left;
+    cursor: pointer; white-space: nowrap;
+  }
+  .lang-picker-item:hover, .lang-picker-item:focus-visible { background: #f0f4ff; outline: none; }
+  .lang-picker-item[aria-selected="true"] { background: #e4eaff; color: var(--accent2); }
+  .lang-flag { display: inline-flex; width: 1.4em; justify-content: center; flex-shrink: 0; }
+  /* Green, white and red with nothing in the middle: the colours of Iran
+     without the emblem many learners do not accept. */
+  .flag-ir {
+    width: 1.2em; height: 0.88em; border-radius: 2px; display: block;
+    box-shadow: 0 0 0 0.5px rgba(0,0,0,0.25);
+  }
 
   /* ── TEACHER GAME BUTTON ── */
   /* An inline <a> ignores min-height and its vertical padding does not grow
@@ -1363,7 +1395,19 @@
     <option value="female">Female</option>
     <option value="male">Male</option>
   </select>
-  <select class="lang-select" id="langSelect" onchange="onLangChange()">
+  <!-- The native list can only show emoji, and the one emoji for Persian
+       carries the emblem many learners from Iran do not accept. So the select
+       stays as the record of the choice, hidden, and this button and list,
+       which can draw a plain flag, stand in for it. -->
+  <span class="lang-picker">
+    <button type="button" class="lang-select lang-picker-btn" id="langPickerBtn"
+            aria-haspopup="listbox" aria-expanded="false" onclick="toggleLangPicker()">
+      <span id="langPickerLabel">🌐 Translation: Off</span>
+      <svg class="lang-picker-chev" viewBox="0 0 12 8" aria-hidden="true"><path d="M1 1.5l5 5 5-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    </button>
+    <span class="lang-picker-list" id="langPickerList" role="listbox" aria-label="Translation" hidden></span>
+  </span>
+  <select class="lang-select" id="langSelect" onchange="onLangChange()" hidden aria-hidden="true" tabindex="-1">
     <option value="">🌐 Translation: Off</option>
     <option value="ar">🇸🇦 Arabic / العربية</option>
     <option value="my">🇲🇲 Burmese / မြန်မာ</option>
@@ -2055,7 +2099,87 @@ const LANG_FONT = {
   'vi': "sans-serif",
 };
 
+/* The language picker: a button and list drawn over the hidden select, so
+   Persian can carry a plain green, white and red flag, which no emoji is. */
+var FLAG_IR = '<svg class="flag-ir" viewBox="0 0 30 20" aria-hidden="true">' +
+  '<rect width="30" height="20" fill="#fff"/><rect width="30" height="6.67" fill="#239f40"/>' +
+  '<rect y="13.33" width="30" height="6.67" fill="#da0000"/></svg>';
+
+function langOptionParts(opt) {
+  var m = opt.textContent.match(/^(\p{RI}\p{RI}|🌐)\s*(.*)$/u);
+  var flag = m ? m[1] : (opt.value === 'fa-IR' ? FLAG_IR : '');
+  return { flag: flag, text: m ? m[2] : opt.textContent };
+}
+
+function langPickerItemHTML(parts) {
+  var span = document.createElement('span');
+  span.textContent = parts.text;
+  return '<span class="lang-flag">' + parts.flag + '</span>' + span.innerHTML;
+}
+
+function buildLangPicker() {
+  var sel = document.getElementById('langSelect');
+  var list = document.getElementById('langPickerList');
+  if (!sel || !list) return;
+  list.innerHTML = '';
+  Array.prototype.forEach.call(sel.options, function(opt) {
+    var item = document.createElement('button');
+    item.type = 'button';
+    item.className = 'lang-picker-item';
+    item.setAttribute('role', 'option');
+    item.dataset.value = opt.value;
+    item.innerHTML = langPickerItemHTML(langOptionParts(opt));
+    item.onclick = function() {
+      sel.value = opt.value;
+      closeLangPicker();
+      onLangChange();
+    };
+    list.appendChild(item);
+  });
+  refreshLangPicker();
+}
+
+function refreshLangPicker() {
+  var sel = document.getElementById('langSelect');
+  var label = document.getElementById('langPickerLabel');
+  if (!sel || !label) return;
+  var opt = sel.options[sel.selectedIndex] || sel.options[0];
+  label.innerHTML = langPickerItemHTML(langOptionParts(opt));
+  document.querySelectorAll('.lang-picker-item').forEach(function(it) {
+    it.setAttribute('aria-selected', it.dataset.value === sel.value ? 'true' : 'false');
+  });
+}
+
+function toggleLangPicker() {
+  var list = document.getElementById('langPickerList');
+  if (list.hidden) openLangPicker(); else closeLangPicker();
+}
+
+function openLangPicker() {
+  var list = document.getElementById('langPickerList');
+  list.hidden = false;
+  document.getElementById('langPickerBtn').setAttribute('aria-expanded', 'true');
+  var cur = list.querySelector('[aria-selected="true"]') || list.firstChild;
+  if (cur) { cur.scrollIntoView({ block: 'nearest' }); cur.focus({ preventScroll: true }); }
+}
+
+function closeLangPicker() {
+  var list = document.getElementById('langPickerList');
+  if (!list || list.hidden) return;
+  list.hidden = true;
+  document.getElementById('langPickerBtn').setAttribute('aria-expanded', 'false');
+}
+
+document.addEventListener('click', function(e) {
+  if (!e.target.closest('.lang-picker')) closeLangPicker();
+});
+document.addEventListener('keydown', function(e) {
+  if (e.key === 'Escape') closeLangPicker();
+});
+document.addEventListener('DOMContentLoaded', buildLangPicker);
+
 function onLangChange() {
+  refreshLangPicker();
   const lang = document.getElementById('langSelect').value;
   localStorage.setItem('wl_lang', lang);
   if (!lang) {
