@@ -829,6 +829,11 @@
     width: clamp(44px, 3.4vw, 56px); flex-shrink: 0;
     display: flex; justify-content: center;
   }
+  .convo-david {
+    font-size: clamp(1rem, 1.2vw + 0.6rem, 1.4rem); font-weight: 600;
+    color: #6a3ec7; line-height: 1.45;
+  }
+  .convo-david-name { font-family: 'Fredoka One', cursive; font-weight: 400; }
   .convo-answer-play-btn {
     display: flex; align-items: center; justify-content: center;
     width: 36px; height: 36px; border-radius: 50%; border: none; padding: 0;
@@ -4205,28 +4210,47 @@ function buildConversation() {
       aText.appendChild(patternEl);
       // Translation directly after the answer (pattern).
       aText.appendChild(makeConvoTranslation(item.pattern));
-      // It reads David's answer, not the pattern, because a pattern like
-      // "My name is ______." has a gap in it that cannot be spoken.
+      // The small speaker reads David's answer, and only ever what is written
+      // beside it. Where the answer line is a pattern ("My name is ______.",
+      // "Yes, I do. / No, I don't.") David's own answer is written on a line of
+      // its own under it, in purple, and the speaker moves to that line.
+      var model = getModelAnswer(item);
       var ansBtn = document.createElement('button');
       ansBtn.className = 'convo-answer-play-btn';
       ansBtn.innerHTML = '🔊';
-      ansBtn.title = 'Hear the answer';
-      ansBtn.setAttribute('aria-label', 'Hear the answer');
-      ansBtn.onclick = (function(it, b) {
-        return function() {
-          var say = getModelAnswer(it);
-          if (it.model2) say += ' ' + it.model2;
-          speakSentence(say, b);
-        };
-      })(item, ansBtn);
+      ansBtn.title = "Hear David's answer";
+      ansBtn.setAttribute('aria-label', "Hear David's answer");
+      ansBtn.onclick = (function(say, b) {
+        return function() { speakSentence(say, b); };
+      })(model, ansBtn);
       var ansSlot = document.createElement('div');
       ansSlot.className = 'convo-btn-slot';
-      ansSlot.appendChild(ansBtn);
       aLine.appendChild(aText);
       aLine.appendChild(ansSlot);
 
+      var dLine = null;
+      if (model.trim() !== item.pattern.trim()) {
+        dLine = document.createElement('div');
+        dLine.className = 'convo-line';
+        var dText = document.createElement('div');
+        dText.className = 'sentence-text convo-david';
+        var dName = document.createElement('span');
+        dName.className = 'convo-david-name';
+        dName.textContent = 'David:';
+        dText.appendChild(dName);
+        dText.appendChild(document.createTextNode(' ' + model));
+        var dSlot = document.createElement('div');
+        dSlot.className = 'convo-btn-slot';
+        dSlot.appendChild(ansBtn);
+        dLine.appendChild(dText);
+        dLine.appendChild(dSlot);
+      } else {
+        ansSlot.appendChild(ansBtn);
+      }
+
       row.appendChild(qLine);
       row.appendChild(aLine);
+      if (dLine) row.appendChild(dLine);
       card.appendChild(row);
     });
 
