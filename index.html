@@ -444,7 +444,7 @@
   #wp2-page .audio-btn.so-btn { color:#6a3fae; }
   .audio-btn.so-btn[hidden] { display:none; }
   /* After Sound it out: Hear the word asks to be tapped. */
-  .audio-btn.so-invite { animation:soInvite 0.7s ease-in-out 3; }
+  .audio-btn.so-invite { animation:soInvite 0.9s ease-in-out infinite; }
   @keyframes soInvite { 50% { transform:scale(1.08); box-shadow:0 0 0 6px rgba(255,201,60,0.6); } }
   /* A sentence read aloud: the word being said is marked, but only on a
      phone that reports where each word starts. */
@@ -3047,7 +3047,7 @@ if (SO_DEBUG && window.speechSynthesis) {
     return sp(u);
   };
   sy.cancel = function () { soDbg('voice cancel (speaking=' + sy.speaking + ' pending=' + sy.pending + ')'); return cn(); };
-  window.addEventListener('load', () => soDbg('sodebug on (build: tap fallback). ' + navigator.userAgent));
+  window.addEventListener('load', () => soDbg('sodebug on (build: pulse until tap). ' + navigator.userAgent));
 }
 
 /* ══════════════ SOUND IT OUT ══════════════
@@ -3179,11 +3179,14 @@ async function soundItOut(wp) {
     const families = wp === 'wp1' ? wp1Families : wp2Families;
     const s = wpState[wp];
     s.seen.add(`${s.familyIdx}-${s.wordIdx}`);
+    // Hear the word keeps pulsing until the learner taps something: a short
+    // pulse was easy to miss while looking at the tiles.
     const invite = () => {
-      btn.classList.remove('speaking');
+      if (my !== SO.token) return;
+      soCancel();
       const hear = document.getElementById(wp + '-audioBtn');
-      if (hear) { hear.classList.remove('so-invite'); void hear.offsetWidth; hear.classList.add('so-invite'); }
-      setTimeout(stop, 2200);
+      if (hear) hear.classList.add('so-invite');
+      soDbg('Hear the word is pulsing');
     };
     // Safari on an iPhone speaks only when asked straight from a tap. The word
     // here is asked for seconds after the tap, and Safari drops it with no
