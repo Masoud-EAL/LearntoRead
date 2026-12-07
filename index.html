@@ -3021,21 +3021,23 @@ function renderGrid(wp) {
 ══════════════════════════════════════════ */
 /* ══════════════ SOUND IT OUT ══════════════
    Plays each tile's recorded sound in turn, lighting that tile, then closes
-   the tiles into one word and says it. Built so it can never teach anything
-   wrong:
+   the tiles into one word and says it.
    - Only words where every sounding tile has a real recording. A word with a
      spoken ending (-tion, -sion, -cian, -ture) or no tile map gets no button.
-   - The run ends with the tiles closed up and Hear the word inviting a tap;
-     it does not speak the word itself (see the end of soundItOut).
    - Silent tiles are skipped: no light, no sound.
-   - The same kind of audio player as the tiles' own taps. One player is
-     reused for every sound, and its first sound starts inside the tap: an
-     iPhone only lets a player that a tap has started go on to play more.
-   - A tile lights when its sound has actually started playing, not before.
-     If a sound does not start, fails, or never ends, the whole run stops and
-     clears.
+   - The sounds play through Web Audio, as the game's do. A plain audio
+     player was tried instead, and on Safari it kept the voice from saying
+     the whole word afterwards.
+   - An iPhone keeps Web Audio locked unless a sound starts inside the tap.
+     The recordings may still be downloading then, so a silent sound is
+     started inside the tap to unlock it. (Without that, a word whose sounds
+     were not yet downloaded, such as "fine", lit its first tile in silence.)
+   - A tile lights only when its sound starts; a sound that fails or never
+     ends stops the whole run.
+   - If the phone has not started saying the word two seconds after asking,
+     Hear the word pulses to be tapped instead.
    - Any other action (a tile, Hear the word, Next, another section) stops it. */
-const SO = { token: 0, el: null };
+const SO = { token: 0, ctx: null, bufs: {}, src: null };
 function soPlan(wp) {
   const families = wp === 'wp1' ? wp1Families : wp2Families;
   const s = wpState[wp];
@@ -3052,7 +3054,7 @@ function soPlan(wp) {
   if (!t.some(x => x.w)) return null;
   return t.map(x => x.w || null);           // null: a silent tile
 }
-function soSupported() { return typeof window.Audio === 'function'; }
+function soSupported() { return !!(window.AudioContext || window.webkitAudioContext) && !!window.fetch; }
 function soRefresh(wp) {
   soCancel();
   const btn = document.getElementById(wp + '-soBtn');
@@ -3060,50 +3062,48 @@ function soRefresh(wp) {
 }
 function soCancel() {
   SO.token++;
-  if (SO.el) {
-    SO.el.onplaying = SO.el.onended = SO.el.onerror = null;
-    try { SO.el.pause(); } catch (e) {}
-  }
+  if (SO.src) { try { SO.src.onended = null; SO.src.stop(); } catch (e) {} SO.src = null; }
   document.querySelectorAll('.tile.so-lit').forEach(t => t.classList.remove('so-lit'));
   document.querySelectorAll('.letter-tiles.so-blend').forEach(t => t.classList.remove('so-blend'));
   document.querySelectorAll('.tile-labels.so-hide').forEach(t => t.classList.remove('so-hide'));
   document.querySelectorAll('.so-btn.speaking').forEach(b => b.classList.remove('speaking'));
   document.querySelectorAll('.audio-btn.so-invite').forEach(b => b.classList.remove('so-invite'));
 }
+// Inside the tap: make the context, let it play through an iPhone's silent
+// switch as the game does, wake it, and start one silent sample.
+function soUnlock() {
+  if (!SO.ctx) {
+    try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch (e) {}
+    SO.ctx = new (window.AudioContext || window.webkitAudioContext)();
+  }
+  const c = SO.ctx;
+  try { if (c.state !== 'running') c.resume(); } catch (e) {}
+  try {
+    const b = c.createBuffer(1, 1, 22050), src = c.createBufferSource();
+    src.buffer = b; src.connect(c.destination); src.start(0);
+  } catch (e) {}
+}
+function soLoad(file) {
+  if (!SO.bufs[file]) {
+    SO.bufs[file] = fetch(AUDIO_BASE + file)
+      .then(r => { if (!r.ok) throw new Error('audio ' + r.status); return r.arrayBuffer(); })
+      .then(ab => new Promise((res, rej) => SO.ctx.decodeAudioData(ab, res, rej)))
+      .catch(e => { delete SO.bufs[file]; throw e; });     // a later tap may try again
+  }
+  return SO.bufs[file];
+}
 function soWait(ms) { return new Promise(r => setTimeout(r, ms)); }
-// Plays one recording on the shared player. The tile lights on 'playing' and
-// goes out on 'ended'; anything else rejects, which ends the whole run.
-function soPlayOne(file, tile, my) {
+function soPlayBuf(buf, tile, my) {
   return new Promise((res, rej) => {
     if (my !== SO.token) return rej(new Error('stopped'));
-    if (!SO.el) SO.el = new Audio();
-    const a = SO.el;
-    let started = false, gEnd = null;
-    // The player is shared by every run. Once this run has been replaced
-    // (another press of Next), nothing it left behind may touch the player or
-    // the page: a late timer of the old run used to clear the new run's
-    // handlers and stop it part-way through the word.
-    const mine = () => my === SO.token;
-    const done = () => { clearTimeout(gStart); clearTimeout(gEnd); if (mine()) a.onplaying = a.onended = a.onerror = null; };
-    const fail = () => { if (!mine()) return; done(); tile.classList.remove('so-lit'); rej(new Error('sound')); };
-    const gStart = setTimeout(() => { if (!started) fail(); }, 4000);
-    a.onplaying = () => {
-      if (started || !mine()) return;
-      started = true;
-      tile.classList.add('so-lit');
-      const d = isFinite(a.duration) && a.duration > 0 ? a.duration : 2;
-      gEnd = setTimeout(fail, d * 1000 + 1500);
-    };
-    a.onended = () => {
-      if (!mine()) return;
-      if (!started) return fail();
-      done(); tile.classList.remove('so-lit'); res();
-    };
-    a.onerror = fail;
-    a.src = AUDIO_BASE + file;
-    let p;
-    try { p = a.play(); } catch (e) { return fail(); }
-    if (p && p.catch) p.catch(fail);
+    if (SO.ctx.state !== 'running') return rej(new Error('audio off'));
+    const src = SO.ctx.createBufferSource();
+    src.buffer = buf; src.connect(SO.ctx.destination);
+    // A sound that never reports its end may not have played.
+    const guard = setTimeout(() => { if (my === SO.token) { tile.classList.remove('so-lit'); rej(new Error('no end')); } }, buf.duration * 1000 + 800);
+    src.onended = () => { clearTimeout(guard); if (my !== SO.token) return; tile.classList.remove('so-lit'); res(); };
+    SO.src = src; src.start();
+    tile.classList.add('so-lit');
   });
 }
 async function soundItOut(wp) {
@@ -3120,34 +3120,48 @@ async function soundItOut(wp) {
     const sy = window.speechSynthesis;
     if (sy && (sy.speaking || sy.pending)) sy.cancel();
   } catch (e) {}
+  try { soUnlock(); } catch (e) { return; }
   btn.classList.add('speaking');
-  // Every recording is asked for now, all at once, so the later ones are
-  // already arriving while the first plays. Asked for one at a time, each
-  // waits for the network in the gap before it. Plain fetches only fill the
-  // browser's cache: the player below still starts the first sound inside the tap.
-  new Set(plan.filter(f => typeof f === 'string')).forEach(f => { try { fetch(AUDIO_BASE + f).catch(() => {}); } catch (e) {} });
   const gap = speechRate <= 0.6 ? 450 : speechRate <= 0.7 ? 320 : 180;
   const stop = () => { if (my === SO.token) soCancel(); };
+  // Every recording starts downloading now; each sound waits only for its own.
+  const loads = plan.map(f => f ? soLoad(f) : null);
+  loads.forEach(l => l && l.catch(() => {}));
   try {
-    // No await comes before the first sound, so it starts inside the tap.
     for (let i = 0; i < tiles.length; i++) {
       if (my !== SO.token) return;
       if (!plan[i]) continue;                           // silent: skipped
-      await soPlayOne(plan[i], tiles[i], my);
+      const buf = await loads[i];
+      if (my !== SO.token) return;
+      await soPlayBuf(buf, tiles[i], my);
       await soWait(gap);
     }
     if (my !== SO.token) return;
     tilesEl.classList.add('so-blend');
     if (labels) labels.classList.add('so-hide');
-    // The whole word is not spoken by itself here. Safari will not let a page
-    // speak on its own seconds after a tap once a recording has played, so on
-    // an iPhone it came out silent. Instead Hear the word asks to be tapped,
-    // and a tap is always heard.
-    btn.classList.remove('speaking');
-    const hear = document.getElementById(wp + '-audioBtn');
-    if (hear) { hear.classList.remove('so-invite'); void hear.offsetWidth; hear.classList.add('so-invite'); }
-    await soWait(2200);
-    stop();
+    await soWait(380);
+    if (my !== SO.token) return;
+    const families = wp === 'wp1' ? wp1Families : wp2Families;
+    const s = wpState[wp];
+    let started = false;
+    const utt = new SpeechSynthesisUtterance(families[s.familyIdx].words[s.wordIdx]);
+    utt.rate = speechRate; utt.pitch = 1.05;
+    applyVoice(utt);
+    utt.onstart = () => { started = true; };
+    utt.onend = utt.onerror = () => setTimeout(stop, 700);
+    speakUtterance(utt);
+    s.seen.add(`${s.familyIdx}-${s.wordIdx}`);
+    // A phone that did not start the word: no second try, which can talk over
+    // a late first one. Hear the word asks to be tapped instead.
+    setTimeout(() => {
+      if (my !== SO.token || started) return;
+      const sy = window.speechSynthesis;
+      if (sy && (sy.speaking || sy.pending)) return;
+      btn.classList.remove('speaking');
+      const hear = document.getElementById(wp + '-audioBtn');
+      if (hear) { hear.classList.remove('so-invite'); void hear.offsetWidth; hear.classList.add('so-invite'); }
+    }, 2000);
+    setTimeout(stop, 6000);                             // never left closed up
   } catch (e) { stop(); }
 }
 // A tap on any tile is the learner taking over.
