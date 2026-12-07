@@ -3080,17 +3080,23 @@ function soPlayOne(file, tile, my) {
     if (!SO.el) SO.el = new Audio();
     const a = SO.el;
     let started = false, gEnd = null;
-    const done = () => { a.onplaying = a.onended = a.onerror = null; clearTimeout(gStart); clearTimeout(gEnd); };
-    const fail = () => { done(); tile.classList.remove('so-lit'); rej(new Error('sound')); };
+    // The player is shared by every run. Once this run has been replaced
+    // (another press of Next), nothing it left behind may touch the player or
+    // the page: a late timer of the old run used to clear the new run's
+    // handlers and stop it part-way through the word.
+    const mine = () => my === SO.token;
+    const done = () => { clearTimeout(gStart); clearTimeout(gEnd); if (mine()) a.onplaying = a.onended = a.onerror = null; };
+    const fail = () => { if (!mine()) return; done(); tile.classList.remove('so-lit'); rej(new Error('sound')); };
     const gStart = setTimeout(() => { if (!started) fail(); }, 4000);
     a.onplaying = () => {
-      if (started) return;
+      if (started || !mine()) return;
       started = true;
       tile.classList.add('so-lit');
       const d = isFinite(a.duration) && a.duration > 0 ? a.duration : 2;
       gEnd = setTimeout(fail, d * 1000 + 1500);
     };
     a.onended = () => {
+      if (!mine()) return;
       if (!started) return fail();
       done(); tile.classList.remove('so-lit'); res();
     };
@@ -3173,9 +3179,14 @@ document.addEventListener('visibilitychange', () => {
 function navigate(wp, dir) {
   const families = wp === 'wp1' ? wp1Families : wp2Families;
   const s = wpState[wp];
+  const before = s.wordIdx;
   s.wordIdx = Math.max(0, Math.min(families[s.familyIdx].words.length - 1, s.wordIdx + dir));
   renderWord(wp);
   renderGrid(wp);
+  // Next sounds the new word out by itself. This runs inside the tap, which is
+  // what lets the first sound play on a phone. A word with no button (nothing
+  // to sound out) stays quiet, and Back never starts it.
+  if (dir > 0 && s.wordIdx !== before) soundItOut(wp);
   const fam = families[s.familyIdx];
   const allSeen = fam.words.every((_,i) => s.seen.has(`${s.familyIdx}-${i}`));
   if (allSeen && s.wordIdx === fam.words.length - 1) {
