@@ -3066,9 +3066,10 @@ if (SO_DEBUG && window.speechSynthesis) {
    - A tile lights only when its sound starts; a sound that fails or never
      ends stops the whole run.
    - If the phone has not started saying the word two seconds after asking,
-     Hear the word pulses to be tapped instead.
+     the voice's fallback tries are stopped and Hear the word pulses to be
+     tapped. After two misses on a page the word is not asked for again.
    - Any other action (a tile, Hear the word, Next, another section) stops it. */
-const SO = { token: 0, ctx: null, bufs: {}, src: null };
+const SO = { token: 0, ctx: null, bufs: {}, src: null, wordMisses: 0 };
 function soPlan(wp) {
   const families = wp === 'wp1' ? wp1Families : wp2Families;
   const s = wpState[wp];
@@ -3177,25 +3178,38 @@ async function soundItOut(wp) {
     if (my !== SO.token) return;
     const families = wp === 'wp1' ? wp1Families : wp2Families;
     const s = wpState[wp];
+    s.seen.add(`${s.familyIdx}-${s.wordIdx}`);
+    const invite = () => {
+      btn.classList.remove('speaking');
+      const hear = document.getElementById(wp + '-audioBtn');
+      if (hear) { hear.classList.remove('so-invite'); void hear.offsetWidth; hear.classList.add('so-invite'); }
+      setTimeout(stop, 2200);
+    };
+    // Safari on an iPhone speaks only when asked straight from a tap. The word
+    // here is asked for seconds after the tap, and Safari drops it with no
+    // start and no error (seen on iOS 18 with ?sodebug=1). Once a page has
+    // missed it twice, it is not asked for again: Hear the word asks for a
+    // tap instead, at once.
+    if (SO.wordMisses >= 2) { soDbg('auto word off on this page: inviting a tap'); invite(); return; }
     let started = false;
     const utt = new SpeechSynthesisUtterance(families[s.familyIdx].words[s.wordIdx]);
     utt.rate = speechRate; utt.pitch = 1.05;
     applyVoice(utt);
-    utt.onstart = () => { started = true; };
-    soDbg('word requested: ' + utt.text);
+    utt.onstart = () => { started = true; SO.wordMisses = 0; };
     utt.onend = utt.onerror = () => setTimeout(stop, 700);
+    soDbg('word requested: ' + utt.text);
     speakUtterance(utt);
-    s.seen.add(`${s.familyIdx}-${s.wordIdx}`);
-    // A phone that did not start the word: no second try, which can talk over
-    // a late first one. Hear the word asks to be tapped instead.
+    const asked = speakToken;
     setTimeout(() => {
       const sy = window.speechSynthesis;
       soDbg('2s check: started=' + started + ' speaking=' + (sy && sy.speaking) + ' pending=' + (sy && sy.pending) + (my !== SO.token ? ' (run replaced)' : ''));
       if (my !== SO.token || started) return;
-      if (sy && (sy.speaking || sy.pending)) return;
-      btn.classList.remove('speaking');
-      const hear = document.getElementById(wp + '-audioBtn');
-      if (hear) { hear.classList.remove('so-invite'); void hear.offsetWidth; hear.classList.add('so-invite'); }
+      if (sy && (sy.speaking || sy.pending)) return;     // on its way
+      // Not started: end the voice fallback's tries here. Left running it went
+      // on through every installed voice, novelty ones too, into the next word.
+      if (speakToken === asked) { speakToken++; try { sy && sy.cancel(); } catch (e) {} }
+      SO.wordMisses = (SO.wordMisses || 0) + 1;
+      invite();
     }, 2000);
     setTimeout(stop, 6000);                             // never left closed up
   } catch (e) { soDbg('run stopped: ' + (e && e.message)); stop(); }
