@@ -3019,12 +3019,14 @@ function renderGrid(wp) {
    Plays each tile's recorded sound in turn, lighting that tile, then closes
    the tiles into one word and says it. Built so it can never teach anything
    wrong:
-   - Only words where every sounding tile has a real recording. A word with a
-     spoken chunk (-tion, -ture, -ed) or no tile map gets no button at all.
+   - Only words with a tile map whose first sound is a recording. A word
+     with no tile map gets no button at all.
    - Silent tiles are skipped: no light, no sound.
    - The same kind of audio player as the tiles' own taps. One player is
      reused for every sound, and its first sound starts inside the tap: an
      iPhone only lets a player that a tap has started go on to play more.
+   - An ending with no recording (-tion, -sion, -cian, -ture) is said by the
+     voice, exactly as a tap on that tile already says it.
    - A tile lights when its sound has actually started playing, not before.
      If a sound does not start, fails, or never ends, the whole run stops and
      clears.
@@ -3041,10 +3043,16 @@ function soPlan(wp) {
   }
   if (fam.mode === 'split') return null;
   const t = getWp2Tiles(word);
-  if (!t || t.some(x => x.w === null && x.tts)) return null;
+  if (!t) return null;
   if (t.map(x => x.d).join('') !== word) return null;
-  if (!t.some(x => x.w)) return null;
-  return t.map(x => x.w || null);           // null: a silent tile
+  // The first sound has to be a recording: it is the one that starts inside
+  // the tap and opens the player for the rest.
+  const first = t.find(x => x.w || x.tts);
+  if (!first || !first.w) return null;
+  // A recording, a spoken ending (-tion, -ture: there is no recording of
+  // those, so the voice says them, as a tap on that tile does), or null for a
+  // silent tile.
+  return t.map(x => x.w ? x.w : x.tts ? { tts: x.tts } : null);
 }
 function soSupported() { return typeof window.Audio === 'function'; }
 function soRefresh(wp) {
@@ -3093,6 +3101,23 @@ function soPlayOne(file, tile, my) {
     if (p && p.catch) p.catch(fail);
   });
 }
+// A spoken ending. The tile lights when the voice starts. A phone that never
+// reports a start still gets the sound, just no light. Nothing at all within
+// a few seconds ends the run.
+function soSayOne(text, tile, my) {
+  return new Promise((res, rej) => {
+    if (my !== SO.token) return rej(new Error('stopped'));
+    let over = false;
+    const finish = ok => { if (over) return; over = true; clearTimeout(guard); tile.classList.remove('so-lit'); ok ? res() : rej(new Error('voice')); };
+    const guard = setTimeout(() => finish(false), 5000);
+    const utt = new SpeechSynthesisUtterance(text);
+    utt.rate = speechRate; utt.pitch = 1.05;
+    utt.onstart = () => { if (!over && my === SO.token) tile.classList.add('so-lit'); };
+    utt.onend = () => finish(true);
+    utt.onerror = () => finish(false);
+    speakUtterance(utt);
+  });
+}
 async function soundItOut(wp) {
   soCancel();
   const my = SO.token;
@@ -3110,7 +3135,8 @@ async function soundItOut(wp) {
     for (let i = 0; i < tiles.length; i++) {
       if (my !== SO.token) return;
       if (!plan[i]) continue;                           // silent: skipped
-      await soPlayOne(plan[i], tiles[i], my);
+      if (plan[i].tts) await soSayOne(plan[i].tts, tiles[i], my);
+      else await soPlayOne(plan[i], tiles[i], my);
       await soWait(gap);
     }
     if (my !== SO.token) return;
@@ -3176,7 +3202,7 @@ function speakRaw(text, onEnd, rate) {
   utt.rate = rate !== undefined ? rate : speechRate; utt.pitch = 1.05;
   applyVoice(utt);
   utt.onend = utt.onerror = () => { if (onEnd) onEnd(); };
-  speakUtterance(utt);
+  speakLine(utt);
 }
 
 function setSpeed(rate, el) {
@@ -3302,7 +3328,7 @@ function playExampleWord() {
     btn.classList.remove('speaking');
     lbl.textContent = pIsSent ? 'Hear the sentence' : 'Hear the word';
   };
-  speakUtterance(utt);
+  speakLine(utt);
 }
 
 function startPracticeWords() {
@@ -3453,7 +3479,7 @@ function playCorrectWord() {
   applyVoice(utt);
   btn.classList.add('speaking');
   utt.onend = utt.onerror = function() { btn.classList.remove('speaking'); };
-  speakUtterance(utt);
+  speakLine(utt);
 }
 
 function goBackToRecord() { showRecord(); }
@@ -3569,7 +3595,7 @@ function cvPlayQuestion(autoRecord) {
     // Once the question has been heard, start recording automatically.
     if (autoRecord) cvShowRecord(true);
   };
-  speakUtterance(utt);
+  speakLine(utt);
 }
 
 /* ── PHASE 1: Record ── */
@@ -3713,7 +3739,7 @@ function cvPlayModelAnswer() {
   var utt = new SpeechSynthesisUtterance(getModelAnswer(item));
   utt.rate = 0.85; utt.pitch = 1.0;
   applyVoice(utt);
-  speakUtterance(utt);
+  speakLine(utt);
 }
 
 function cvPlayModelAnswer2() {
@@ -3722,7 +3748,7 @@ function cvPlayModelAnswer2() {
   var utt = new SpeechSynthesisUtterance(item.model2);
   utt.rate = 0.85; utt.pitch = 1.0;
   applyVoice(utt);
-  speakUtterance(utt);
+  speakLine(utt);
 }
 
 function cvAdvance() {
@@ -3977,7 +4003,7 @@ function testPlayCorrectWord() {
   applyVoice(utt);
   btn.classList.add('speaking');
   utt.onend = utt.onerror = function(){ btn.classList.remove('speaking'); };
-  speakUtterance(utt);
+  speakLine(utt);
 }
 
 function testJudge(correct) {
@@ -4031,7 +4057,7 @@ function testPlayResult(i) {
   var utt = new SpeechSynthesisUtterance(word);
   utt.rate = isSent ? 0.85 : speechRate; utt.pitch = 1.0;
   applyVoice(utt);
-  speakUtterance(utt);
+  speakLine(utt);
 }
 
 /* ══════════════════════════════════════════
@@ -4574,7 +4600,9 @@ function buildConversation() {
       qLine.className = 'convo-line';
       var qText = document.createElement('div');
       qText.className = 'sentence-text';
-      qText.appendChild(document.createTextNode(item.q));
+      var qWords = document.createElement('span');
+      swFill(qWords, item.q);
+      qText.appendChild(qWords);
       // Translation directly after the question.
       qText.appendChild(makeConvoTranslation(item.q));
       var playBtn = document.createElement('button');
@@ -4594,7 +4622,7 @@ function buildConversation() {
       aText.className = 'sentence-text';
       var patternEl = document.createElement('div');
       patternEl.className = 'convo-pattern-hint';
-      patternEl.textContent = item.pattern;
+      swFill(patternEl, item.pattern);
       aText.appendChild(patternEl);
       // Translation directly after the answer (pattern).
       aText.appendChild(makeConvoTranslation(item.pattern));
@@ -4626,7 +4654,10 @@ function buildConversation() {
         dName.className = 'convo-david-name';
         dName.textContent = 'David:';
         dText.appendChild(dName);
-        dText.appendChild(document.createTextNode(' ' + model));
+        dText.appendChild(document.createTextNode(' '));
+        var dWords = document.createElement('span');
+        swFill(dWords, model);
+        dText.appendChild(dWords);
         var dSlot = document.createElement('div');
         dSlot.className = 'convo-btn-slot';
         dSlot.appendChild(ansBtn);
@@ -4657,43 +4688,128 @@ function buildConversation() {
   });
 }
 
-/* ══════════════ WORD-BY-WORD SENTENCES ══════════════
-   Each word of a sentence is its own span, so the word being said can be
-   marked. The mark follows the phone's own report of where each word starts
-   (the speech engine's word boundaries). A phone that does not report them
-   gets no mark at all: nothing is guessed from timing. And if a report does
-   not land on a word of this sentence, or goes backwards, the mark is taken
-   off for the rest of that sentence rather than risk pointing at the wrong
-   word. */
-function swFill(el, sent) {
-  const re = /\S+/g; let m, last = 0;
-  while ((m = re.exec(sent))) {
-    if (m.index > last) el.appendChild(document.createTextNode(sent.slice(last, m.index)));
-    const w = document.createElement('span');
-    w.className = 'sw'; w.dataset.s = m.index; w.dataset.e = m.index + m[0].length;
-    w.textContent = m[0];
-    el.appendChild(w);
+/* ══════════════ SPELLED NAMES ══════════════
+   "D-A-V-I-D" or "D, A, V, I, D" handed to a voice whole comes out as one
+   fast run. Every line the page speaks goes through speakLine, which says a
+   spelled name one letter at a time, by the letter's name as the Alphabet
+   teaches it, with a pause after each. A line with no spelled name is passed
+   to speakUtterance exactly as before. */
+const SPELL_RUN = /\b[A-Z](?:(?:-|,\s*)[A-Z]\b){2,}/g;
+function spellSegments(text) {
+  const segs = []; let last = 0, m;
+  SPELL_RUN.lastIndex = 0;
+  while ((m = SPELL_RUN.exec(text))) {
+    if (m.index > last) segs.push({ text: text.slice(last, m.index), off: last });
+    const re = /[A-Z]/g; let l;
+    while ((l = re.exec(m[0]))) segs.push({ text: l[0], off: m.index + l.index, letter: true });
     last = m.index + m[0].length;
   }
-  if (last < sent.length) el.appendChild(document.createTextNode(sent.slice(last)));
+  if (last < text.length) segs.push({ text: text.slice(last), off: last });
+  return segs.filter(x => x.letter || /[A-Za-z0-9]/.test(x.text));
 }
-let SW = null;   // { words, at, poll, tok }
+function letterSay(ch) {
+  const n = letterNames.find(x => x.l === ch.toUpperCase());
+  return n ? n.name : ch;
+}
+// Returns { tok } : the speech token of whichever part is speaking now, so a
+// caller can tell its own parts from someone else's press.
+function speakLine(utt) {
+  const chain = { tok: 0 };
+  const segs = spellSegments(utt.text || '');
+  if (!segs.some(x => x.letter)) { speakUtterance(utt); chain.tok = speakToken; return chain; }
+  const userEnd = utt.onend, userErr = utt.onerror, userBoundary = utt.onboundary, userPart = utt.onpart;
+  const pause = utt.rate <= 0.7 ? 550 : 400;
+  let i = 0;
+  const next = () => {
+    if (i > 0 && speakToken !== chain.tok) return;     // another press took over
+    if (i >= segs.length) { if (userEnd) userEnd(); return; }
+    const seg = segs[i++];
+    const u = new SpeechSynthesisUtterance(seg.letter ? letterSay(seg.text) : seg.text);
+    u.rate = utt.rate; u.pitch = utt.pitch;
+    u.onend = () => setTimeout(next, seg.letter ? pause : 150);
+    u.onerror = () => { if (userErr) userErr(); };
+    if (!seg.letter && userBoundary) u.onboundary = e => userBoundary({ name: e.name, charIndex: e.charIndex + seg.off });
+    if (userPart) u.onstart = () => userPart(seg);
+    speakUtterance(u);
+    chain.tok = speakToken;
+  };
+  next();
+  return chain;
+}
+
+/* ══════════════ WORD-BY-WORD LINES ══════════════
+   In Sentences and Speaking, each word of a line is its own span, so the
+   word being said can be marked. Words are marked only from the phone's own
+   report of where each word starts (the speech engine's word boundaries). A
+   phone that does not report them gets no mark at all: nothing is guessed
+   from timing. If a report does not land on a word of the line, or goes
+   backwards, the mark comes off for the rest of that line rather than risk
+   pointing at the wrong word. A spelled name is marked letter by letter, as
+   each letter's own voice starts. */
+function swFill(el, sent) {
+  el.classList.add('sw-host');
+  const add = (txt, start) => {
+    const w = document.createElement('span');
+    w.className = 'sw'; w.dataset.s = start; w.dataset.e = start + txt.length;
+    w.textContent = txt;
+    el.appendChild(w);
+  };
+  const plain = (from, to) => {
+    const part = sent.slice(from, to), re = /\S+/g; let m, last = 0;
+    while ((m = re.exec(part))) {
+      if (m.index > last) el.appendChild(document.createTextNode(part.slice(last, m.index)));
+      add(m[0], from + m.index);
+      last = m.index + m[0].length;
+    }
+    if (last < part.length) el.appendChild(document.createTextNode(part.slice(last)));
+  };
+  let last = 0, m;
+  SPELL_RUN.lastIndex = 0;
+  while ((m = SPELL_RUN.exec(sent))) {
+    plain(last, m.index);
+    const re = /[A-Z]|[^A-Z]+/g; let l;
+    while ((l = re.exec(m[0]))) {
+      if (/[A-Z]/.test(l[0])) add(l[0], m.index + l.index);
+      else el.appendChild(document.createTextNode(l[0]));
+    }
+    last = m.index + m[0].length;
+  }
+  plain(last, sent.length);
+}
+function swHostText(host) {
+  let t = '';
+  host.childNodes.forEach(n => { if (n.nodeType === 3 || (n.classList && n.classList.contains('sw'))) t += n.textContent; });
+  return t;
+}
+let SW = null;   // { words, at, poll, chain }
 function swClear() {
   if (!SW) return;
   clearInterval(SW.poll);
   SW.words.forEach(w => w.classList.remove('on'));
   SW = null;
 }
+function swLight(state, i) {
+  if (i === state.at) return;
+  if (state.at >= 0) state.words[state.at].classList.remove('on');
+  state.words[i].classList.add('on');
+  state.at = i;
+}
 function swBoundary(state, e) {
   if (SW !== state) return;
   if (e.name && e.name !== 'word') return;
   const ci = e.charIndex;
   const i = state.words.findIndex(w => ci >= +w.dataset.s && ci < +w.dataset.e);
-  if (i < 0 || i < state.at) { swClear(); state.dead = true; return; }
-  if (i === state.at) return;
-  if (state.at >= 0) state.words[state.at].classList.remove('on');
-  state.words[i].classList.add('on');
-  state.at = i;
+  if (i < 0 || i < state.at) { swClear(); return; }
+  swLight(state, i);
+}
+function swPart(state, seg) {
+  if (SW !== state || !seg.letter) return;
+  // Only on a phone that has already shown, in this line, that it reports
+  // where words start. Without that, the line gets no marks at all.
+  if (state.at < 0) return;
+  const i = state.words.findIndex(w => +w.dataset.s === seg.off);
+  if (i < 0 || i < state.at) { swClear(); return; }
+  swLight(state, i);
 }
 function speakSentence(text, btn) {
   if (!window.speechSynthesis) return;
@@ -4701,29 +4817,30 @@ function speakSentence(text, btn) {
   var utt = new SpeechSynthesisUtterance(text);
   utt.rate = sentenceRate; utt.pitch = 1.0;
   applyVoice(utt);
-  var row = btn && btn.closest ? btn.closest('.sentence-row') : null;
-  var holder = row ? row.querySelector('.sentence-text') : null;
-  var words = holder ? Array.from(holder.querySelectorAll(':scope > .sw')) : [];
+  // The line this speaker reads: its own row in Sentences, its own line in
+  // Speaking.
+  var line = btn && btn.closest ? btn.closest('.convo-line, .sentence-row') : null;
+  var host = line ? line.querySelector('.sw-host') : null;
   var state = null;
   // Only when the words on screen are exactly the words being spoken.
-  if (words.length && words.map(function (w) { return w.textContent; }).join(' ')
-      === text.trim().split(/\s+/).join(' ')) {
-    state = { words: words, at: -1, poll: null, tok: 0 };
+  if (host && swHostText(host) === text) {
+    state = { words: Array.from(host.querySelectorAll(':scope > .sw')), at: -1, poll: null, chain: null };
     SW = state;
     utt.onboundary = function (e) { swBoundary(state, e); };
+    utt.onpart = function (seg) { swPart(state, seg); };
   }
   var end = function () { if (btn) btn.classList.remove('speaking'); if (state && SW === state) swClear(); };
   if (btn) btn.classList.add('speaking');
   utt.onend = utt.onerror = end;
-  speakUtterance(utt);
+  var chain = speakLine(utt);
   if (state) {
-    state.tok = speakToken;
+    state.chain = chain;
     // Another press, or an engine that never says it ended, must not leave
     // a word marked.
     var quiet = 0;
     state.poll = setInterval(function () {
       if (SW !== state) return;
-      if (speakToken !== state.tok) { swClear(); return; }
+      if (speakToken !== chain.tok) { swClear(); return; }
       var busy = window.speechSynthesis.speaking || window.speechSynthesis.pending;
       quiet = busy ? 0 : quiet + 1;
       if (quiet >= 6 && state.at >= 0) swClear();
@@ -5000,7 +5117,7 @@ function spellingSpeak() {
   utt.onend = utt.onerror = function() {
     btn.classList.remove('speaking'); lbl.textContent = 'Hear it again';
   };
-  speakUtterance(utt);
+  speakLine(utt);
 }
 
 /* ── HELP, ONE STEP AT A TIME ──────────────

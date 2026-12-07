@@ -124,8 +124,8 @@ function speakUtterance(utt) {
   // the ones that were tried and found hollow, or a button would stop looking
   // like it is playing while the next rung is still being tried.
   const userEnd = utt.onend || null, userErr = utt.onerror || null;
-  const userBoundary = utt.onboundary || null;
-  utt.onend = null; utt.onerror = null; utt.onboundary = null;
+  const userBoundary = utt.onboundary || null, userStart = utt.onstart || null;
+  utt.onend = null; utt.onerror = null; utt.onboundary = null; utt.onstart = null;
   const mine = ++speakToken;
 
   whenVoicesReady(function () {
@@ -164,6 +164,8 @@ function speakUtterance(utt) {
       say.addEventListener('end', heard);
       // Where each word starts, for a page that marks the word being said.
       if (userBoundary) say.addEventListener('boundary', userBoundary);
+      // When the voice actually starts, for a page that lights what is said.
+      if (userStart) say.addEventListener('start', userStart);
       say.addEventListener('error', function (e) {
         // Our own cancel, or a newer press: not a verdict on the voice.
         const why = e && e.error;
