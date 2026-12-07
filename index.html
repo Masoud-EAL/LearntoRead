@@ -3047,7 +3047,7 @@ if (SO_DEBUG && window.speechSynthesis) {
     return sp(u);
   };
   sy.cancel = function () { soDbg('voice cancel (speaking=' + sy.speaking + ' pending=' + sy.pending + ')'); return cn(); };
-  window.addEventListener('load', () => soDbg('sodebug on (build: no iPhone). ' + navigator.userAgent));
+  window.addEventListener('load', () => soDbg('sodebug on (build: game sound as main). ' + navigator.userAgent));
 }
 
 /* ══════════════ SOUND IT OUT ══════════════

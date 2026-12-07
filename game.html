@@ -7333,16 +7333,6 @@ function unlockAudio(){
 }
 ['pointerdown','touchstart','keydown'].forEach(ev=>document.addEventListener(ev,unlockAudio));
 ['pointerdown','touchend','keydown'].forEach(ev=>document.addEventListener(ev,playThroughSilentSwitch));
-/* An iPhone can put the audio to sleep part-way through a game (a call, the
-   screen locking, the voice speaking), and a sleeping context only wakes inside
-   a tap. Only the very first tap used to wake it, so after that the music and
-   the answer jingles stayed silent until the page was reloaded. Every tap now
-   wakes it; when it comes back, the track the screen needs is rebuilt by the
-   state-change handler in getCtx. */
-function wakeAudio(){
-  if(audioCtx&&audioCtx.state!=='running'&&audioCtx.state!=='closed'){ try{ audioCtx.resume().catch(()=>{}); }catch(e){} }
-}
-['pointerdown','touchend','keydown'].forEach(ev=>document.addEventListener(ev,wakeAudio,true));
 
 /* Leaving the app suspends the AudioContext but not the page's timers. The
    looping tracks reschedule themselves on a timer and anchor each bar to
@@ -10434,8 +10424,6 @@ function showSoloResult(submittedAns,correctAns,timeLeft,timedOut){
     :(soloQIdx+1)+' / '+soloQuestions.length+' questions done';
   document.getElementById('multiplayer-wait-msg').style.display='none';
   showScreen('screen-student-result');
-  // The sound is scheduled first. The confetti measures and draws, which on a
-  // phone takes long enough to hold the jingle back if it comes before.
   if(tier==='correct'||tier==='partial') playCorrectJingle(); else playWrongJingle();
   celebrateResult(tier,pts,myScore);
 }
