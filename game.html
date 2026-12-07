@@ -7283,7 +7283,7 @@ function runConfetti(){
 function burstConfetti(x,y,count,colors){
   if(REDUCED_MOTION) return;
   if(!cCanvas){ cCanvas=document.getElementById('confettiCanvas'); if(!cCanvas) return; cCtx=cCanvas.getContext('2d'); }
-  if(!confettiRAF){ cCanvas.width=window.innerWidth; cCanvas.height=window.innerHeight; }
+  if(!confettiRAF&&(cCanvas.width!==window.innerWidth||cCanvas.height!==window.innerHeight)){ cCanvas.width=window.innerWidth; cCanvas.height=window.innerHeight; }
   colors=colors||['#f5a623','#0f9b8e','#7c4dff','#e94560','#00c853','#ffd76a'];
   const batch=Array.from({length:count},()=>{
     const a=Math.random()*Math.PI*2, v=7+Math.random()*9;
@@ -7333,6 +7333,16 @@ function unlockAudio(){
 }
 ['pointerdown','touchstart','keydown'].forEach(ev=>document.addEventListener(ev,unlockAudio));
 ['pointerdown','touchend','keydown'].forEach(ev=>document.addEventListener(ev,playThroughSilentSwitch));
+/* An iPhone can put the audio to sleep part-way through a game (a call, the
+   screen locking, the voice speaking), and a sleeping context only wakes inside
+   a tap. Only the very first tap used to wake it, so after that the music and
+   the answer jingles stayed silent until the page was reloaded. Every tap now
+   wakes it; when it comes back, the track the screen needs is rebuilt by the
+   state-change handler in getCtx. */
+function wakeAudio(){
+  if(audioCtx&&audioCtx.state!=='running'&&audioCtx.state!=='closed'){ try{ audioCtx.resume().catch(()=>{}); }catch(e){} }
+}
+['pointerdown','touchend','keydown'].forEach(ev=>document.addEventListener(ev,wakeAudio,true));
 
 /* Leaving the app suspends the AudioContext but not the page's timers. The
    looping tracks reschedule themselves on a timer and anchor each bar to
@@ -10424,8 +10434,10 @@ function showSoloResult(submittedAns,correctAns,timeLeft,timedOut){
     :(soloQIdx+1)+' / '+soloQuestions.length+' questions done';
   document.getElementById('multiplayer-wait-msg').style.display='none';
   showScreen('screen-student-result');
-  celebrateResult(tier,pts,myScore);
+  // The sound is scheduled first. The confetti measures and draws, which on a
+  // phone takes long enough to hold the jingle back if it comes before.
   if(tier==='correct'||tier==='partial') playCorrectJingle(); else playWrongJingle();
+  celebrateResult(tier,pts,myScore);
 }
 /* THE ANSWER REWARD. Runs once the result screen is showing. A right answer
    gets a burst from the result icon and its points count up; a partly right
@@ -13108,8 +13120,8 @@ function showStudentResult(correctAnswer){
     document.getElementById('solo-next-wrap').style.display='none';
     document.getElementById('multiplayer-wait-msg').style.display='';
     showScreen('screen-student-result');
-    celebrateResult(tier,pts,myScore);
     if(tier==='correct'||tier==='partial') playCorrectJingle(); else playWrongJingle();
+    celebrateResult(tier,pts,myScore);
     roomRef.once('value',rsnap=>{
       const r=rsnap.val();
       if(r&&r.midLeaderboard&&r.status==='playing') showMidStudentLeaderboard();

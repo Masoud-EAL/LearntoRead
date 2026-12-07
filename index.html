@@ -3127,7 +3127,14 @@ async function soundItOut(wp) {
   if (!plan || plan.length !== tiles.length || !soSupported()) return;
   const btn = document.getElementById(wp + '-soBtn');
   const labels = document.getElementById(wp + '-labels');
+  // A word the voice is still saying must not run on over the sounds.
+  try { window.speechSynthesis && window.speechSynthesis.cancel(); } catch (e) {}
   btn.classList.add('speaking');
+  // Every recording is asked for now, all at once, so the later ones are
+  // already arriving while the first plays. Asked for one at a time, each
+  // waits for the network in the gap before it. Plain fetches only fill the
+  // browser's cache: the player below still starts the first sound inside the tap.
+  new Set(plan.filter(f => typeof f === 'string')).forEach(f => { try { fetch(AUDIO_BASE + f).catch(() => {}); } catch (e) {} });
   const gap = speechRate <= 0.6 ? 450 : speechRate <= 0.7 ? 320 : 180;
   const stop = () => { if (my === SO.token) soCancel(); };
   try {
