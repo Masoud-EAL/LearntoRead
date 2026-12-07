@@ -464,6 +464,43 @@ body:has(#screen-solo-setup.active) .back-btn{position:absolute;}
 .q-type-tab{padding:10px 12px;border-radius:50px;font-size:.86rem;font-weight:700;border:1.5px solid rgba(255,255,255,.15);cursor:pointer;transition:all .15s;background:transparent;color:var(--muted);text-align:center;line-height:1.25;}
 .q-type-tab.active{background:var(--teal);color:white;border-color:var(--teal);}
 .lobby-actions{display:flex;gap:12px;justify-content:center;padding:8px 0;flex-wrap:wrap;}
+/* ── The lobby as two pages ──
+   Page one is the game list and its settings, page two is the room code, the
+   QR and the class as they arrive. Sharing one screen left both short of room:
+   the code shrank to fit beside the list and the names had a strip under it.
+   The room exists from the start either way, so a student who already has the
+   code can join while the teacher is still choosing. */
+.lobby-actions{align-items:center;}
+#screen-teacher-lobby[data-step="pick"] .lobby-room-only,
+#screen-teacher-lobby[data-step="room"] .lobby-pick-only{display:none;}
+#screen-teacher-lobby[data-step="pick"] > .lobby-grid > .lobby-col:first-child,
+#screen-teacher-lobby[data-step="room"] > .lobby-grid > .lobby-col:last-child{display:none;}
+#screen-teacher-lobby .lobby-grid{grid-template-columns:minmax(0,1fr)!important;}
+.lobby-chosen{font-weight:700;color:var(--teal);font-size:1rem;padding:0 6px;text-align:center;}
+@media (max-width:899px){
+  /* On a phone the chosen game takes a row of its own above the two buttons. */
+  #screen-teacher-lobby .lobby-chosen{flex-basis:100%;order:-1;font-size:.9rem;}
+  /* Both buttons on one row, so the roster keeps the height. */
+  #screen-teacher-lobby .lobby-actions{flex-wrap:wrap;gap:8px 10px;padding-top:26px;
+    background:linear-gradient(to top,var(--bg) 0%,var(--bg) 78%,rgba(13,13,26,0) 100%);}
+  #screen-teacher-lobby .lobby-actions .btn{padding:13px 18px;font-size:1.05rem;}
+  #screen-teacher-lobby[data-step="room"] > .lobby-grid{padding-bottom:calc(130px + env(safe-area-inset-bottom,0px))!important;}
+}
+@media (min-width:900px){
+  /* The code and the class side by side, each with the full height. */
+  #screen-teacher-lobby[data-step="room"] > .lobby-grid > .lobby-col:first-child{
+    display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);grid-template-rows:minmax(0,1fr);
+    gap:20px;overflow:hidden;}
+  #screen-teacher-lobby[data-step="room"] .room-code-box{min-height:0;}
+  #screen-teacher-lobby[data-step="room"] .lobby-col:first-child > .card{
+    min-height:0;max-height:none;overflow-y:auto;}
+  #screen-teacher-lobby[data-step="room"] .players-hd{font-size:1.8rem;margin-bottom:14px;}
+  #screen-teacher-lobby[data-step="room"] .player-chips{gap:10px 12px;}
+  #screen-teacher-lobby[data-step="room"] .player-chip{font-size:1.6rem;padding:6px 20px;}
+  /* The setup page has the whole width, so the game list spreads out. */
+  #screen-teacher-lobby[data-step="pick"] .q-type-tabs{grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:9px;}
+  #screen-teacher-lobby[data-step="pick"] .q-type-tab{padding:12px 14px;font-size:.95rem;}
+}
 
 /* ── Desktop: solo practice stops being a phone in the middle of a monitor ──
    A 500px column on a 1440px screen wastes the room a computer has, so past
@@ -2172,8 +2209,8 @@ select.game-input{cursor:pointer;background:var(--card);color:var(--text);}
 </div>
 
 <!-- TEACHER LOBBY -->
-<div class="screen" id="screen-teacher-lobby">
-  <div class="logo-bar">WordLink <span>🎮</span> Lobby</div>
+<div class="screen" id="screen-teacher-lobby" data-step="pick">
+  <div class="logo-bar">WordLink <span>🎮</span> <span id="lobby-title">Choose a game</span></div>
   <div class="lobby-grid" style="padding:0 20px 16px;">
     <div class="lobby-col">
       <div class="room-code-box">
@@ -2317,9 +2354,14 @@ select.game-input{cursor:pointer;background:var(--card);color:var(--text);}
       </div>
     </div>
   </div>
+  <!-- Two pages in one screen: the teacher chooses the game first, then the
+       room code, the QR and the class get the whole screen to themselves. -->
   <div class="lobby-actions">
-    <button class="btn btn-ghost" onclick="goHome()">← Back</button>
-    <button class="btn btn-gold btn-lg" id="start-btn" onclick="startGame()" disabled>▶ Start Game</button>
+    <button class="btn btn-ghost lobby-pick-only" onclick="goHome()">← Back</button>
+    <button class="btn btn-gold btn-lg lobby-pick-only" id="next-btn-lobby" onclick="setLobbyStep('room')">Next: Invite students ▶</button>
+    <button class="btn btn-ghost lobby-room-only" onclick="setLobbyStep('pick')">← Change game</button>
+    <span class="lobby-chosen lobby-room-only" id="lobby-chosen-game"></span>
+    <button class="btn btn-gold btn-lg lobby-room-only" id="start-btn" onclick="startGame()" disabled>▶ Start Game</button>
   </div>
 </div>
 
@@ -7435,6 +7477,7 @@ function createRoom(){
   roomRef.set({status:'lobby',createdAt:firebase.database.ServerValue.TIMESTAMP,questionIdx:-1,revealed:false,hostUid:authUid,qType:selectedQType,game:null});
   document.getElementById('room-code-display').textContent=roomCode;
   generateQR(); updateQCountDisplay();
+  setLobbyStep('pick');
   showScreen('screen-teacher-lobby'); playLobbyMusic();
   roomRef.child('players').on('value',snap=>{
     const players=snap.val()||{};
@@ -7453,6 +7496,23 @@ function createRoom(){
     uniqueNames.forEach(nm=>{ const c=document.createElement('div'); c.className='player-chip'; c.textContent=nm; chips.appendChild(c); });
     document.getElementById('start-btn').disabled=totalPlayers<1;
   });
+}
+/* The lobby's two pages: 'pick' (the game and its settings) and 'room'
+   (the code, the QR and who has joined). */
+function setLobbyStep(step){
+  const scr=document.getElementById('screen-teacher-lobby');
+  if(!scr) return;
+  if(step==='room'){
+    const tab=document.querySelector('#screen-teacher-lobby .q-type-tab.active')
+      ||document.querySelector('#screen-teacher-lobby .q-type-tab[data-type="'+selectedQType+'"]');
+    let name=tab?tab.textContent.trim():'';
+    if(selectedQType==='custom'&&selectedBankName) name='📚 '+selectedBankName;
+    document.getElementById('lobby-chosen-game').textContent=name;
+  }
+  scr.dataset.step=step;
+  document.getElementById('lobby-title').textContent=step==='room'?'Lobby':'Choose a game';
+  closeBigQR();
+  window.scrollTo(0,0); scr.scrollTop=0;
 }
 /* One address, drawn twice — in the lobby panel and, when the teacher asks
    for it, over the whole screen. */
@@ -8237,6 +8297,7 @@ function playAgain(){
   // the room stayed "finished" — students were left holding a dead leaderboard
   // and a new student could not join the next round at all.
   resetRoomForNextGame();
+  setLobbyStep('pick');
   showScreen('screen-teacher-lobby'); playLobbyMusic();
 }
 /* Put a finished room back in the lobby, players and all. */
