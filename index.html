@@ -3019,6 +3019,37 @@ function renderGrid(wp) {
 /* ══════════════════════════════════════════
    NAVIGATE
 ══════════════════════════════════════════ */
+/* ══════════════ SOUND IT OUT DIAGNOSTIC ══════════════
+   Only with ?sodebug=1 in the address. Lists on screen what the browser
+   reports while a word is sounded out, so a fault seen only on one phone's
+   browser can be read from a screenshot. Learners never see it. */
+const SO_DEBUG = /[?&]sodebug=1/.test(location.search);
+let soDbgT0 = 0;
+function soDbg(msg) {
+  if (!SO_DEBUG) return;
+  let box = document.getElementById('soDbg');
+  if (!box) {
+    box = document.createElement('div'); box.id = 'soDbg';
+    box.style.cssText = 'position:fixed;left:4px;right:4px;bottom:4px;max-height:42vh;overflow:auto;z-index:99999;background:rgba(0,0,0,.85);color:#9f9;font:12px/1.35 monospace;padding:6px;border-radius:8px;white-space:pre-wrap;pointer-events:auto';
+    document.body.appendChild(box);
+  }
+  const t = soDbgT0 ? ((performance.now() - soDbgT0) / 1000).toFixed(2) + 's ' : '';
+  box.textContent += t + msg + '\n';
+  box.scrollTop = box.scrollHeight;
+}
+if (SO_DEBUG && window.speechSynthesis) {
+  const sy = window.speechSynthesis, sp = sy.speak.bind(sy), cn = sy.cancel.bind(sy);
+  sy.speak = function (u) {
+    soDbg('voice asked: "' + u.text + '" voice=' + (u.voice ? u.voice.name : 'none') + ' speaking=' + sy.speaking + ' pending=' + sy.pending);
+    u.addEventListener('start', () => soDbg('  voice START "' + u.text + '"'));
+    u.addEventListener('end', () => soDbg('  voice END "' + u.text + '"'));
+    u.addEventListener('error', e => soDbg('  voice ERROR "' + u.text + '": ' + (e && e.error)));
+    return sp(u);
+  };
+  sy.cancel = function () { soDbg('voice cancel (speaking=' + sy.speaking + ' pending=' + sy.pending + ')'); return cn(); };
+  window.addEventListener('load', () => soDbg('sodebug on. ' + navigator.userAgent));
+}
+
 /* ══════════════ SOUND IT OUT ══════════════
    Plays each tile's recorded sound in turn, lighting that tile, then closes
    the tiles into one word and says it.
@@ -3115,12 +3146,14 @@ async function soundItOut(wp) {
   if (!plan || plan.length !== tiles.length || !soSupported()) return;
   const btn = document.getElementById(wp + '-soBtn');
   const labels = document.getElementById(wp + '-labels');
+  if (SO_DEBUG) { soDbgT0 = performance.now(); soDbg('--- run: ' + plan.filter(Boolean).join(' + ')); }
   // A word the voice is still saying must not run on over the sounds.
   try {
     const sy = window.speechSynthesis;
     if (sy && (sy.speaking || sy.pending)) sy.cancel();
   } catch (e) {}
-  try { soUnlock(); } catch (e) { return; }
+  try { soUnlock(); } catch (e) { soDbg('unlock failed: ' + e); return; }
+  soDbg('sound engine: ' + SO.ctx.state + (navigator.audioSession ? ', audioSession=' + navigator.audioSession.type : ''));
   btn.classList.add('speaking');
   const gap = speechRate <= 0.6 ? 450 : speechRate <= 0.7 ? 320 : 180;
   const stop = () => { if (my === SO.token) soCancel(); };
@@ -3133,6 +3166,7 @@ async function soundItOut(wp) {
       if (!plan[i]) continue;                           // silent: skipped
       const buf = await loads[i];
       if (my !== SO.token) return;
+      soDbg('sound ' + plan[i] + ' (engine ' + SO.ctx.state + ')');
       await soPlayBuf(buf, tiles[i], my);
       await soWait(gap);
     }
@@ -3148,21 +3182,23 @@ async function soundItOut(wp) {
     utt.rate = speechRate; utt.pitch = 1.05;
     applyVoice(utt);
     utt.onstart = () => { started = true; };
+    soDbg('word requested: ' + utt.text);
     utt.onend = utt.onerror = () => setTimeout(stop, 700);
     speakUtterance(utt);
     s.seen.add(`${s.familyIdx}-${s.wordIdx}`);
     // A phone that did not start the word: no second try, which can talk over
     // a late first one. Hear the word asks to be tapped instead.
     setTimeout(() => {
-      if (my !== SO.token || started) return;
       const sy = window.speechSynthesis;
+      soDbg('2s check: started=' + started + ' speaking=' + (sy && sy.speaking) + ' pending=' + (sy && sy.pending) + (my !== SO.token ? ' (run replaced)' : ''));
+      if (my !== SO.token || started) return;
       if (sy && (sy.speaking || sy.pending)) return;
       btn.classList.remove('speaking');
       const hear = document.getElementById(wp + '-audioBtn');
       if (hear) { hear.classList.remove('so-invite'); void hear.offsetWidth; hear.classList.add('so-invite'); }
     }, 2000);
     setTimeout(stop, 6000);                             // never left closed up
-  } catch (e) { stop(); }
+  } catch (e) { soDbg('run stopped: ' + (e && e.message)); stop(); }
 }
 // A tap on any tile is the learner taking over.
 document.addEventListener('pointerdown', e => {
