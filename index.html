@@ -425,6 +425,32 @@
     to   { transform:scale(1) translateY(0);      opacity:1; }
   }
 
+  /* SOUND IT OUT. Each tile lights while its recorded sound plays, then the
+     tiles close up into one word as the word is said. The light uses scale
+     and translate, not transform, because tilePop's fill holds transform. */
+  .letter-tiles { transition:gap 0.35s ease; }
+  .letter-tiles .tile { transition:transform 0.15s, scale 0.15s, translate 0.15s, box-shadow 0.15s; }
+  .tile.so-lit { scale:1.14; translate:0 -6px; position:relative; z-index:1;
+    box-shadow:0 0 0 4px #ffc93c, 0 10px 22px rgba(0,0,0,0.18) !important; }
+  .letter-tiles.so-blend { gap:0; }
+  .letter-tiles.so-blend .tile { border-radius:0; }
+  .letter-tiles.so-blend .tile:first-child { border-radius:14px 0 0 14px; }
+  .letter-tiles.so-blend .tile:last-child { border-radius:0 14px 14px 0; }
+  .tile-labels { transition:opacity 0.2s; }
+  .tile-labels.so-hide { opacity:0; }
+  .audio-row { display:flex; flex-wrap:wrap; justify-content:center; gap:10px; }
+  .audio-btn.so-btn { background:white !important; border:2.5px solid currentColor; }
+  #wp1-page .audio-btn.so-btn { color:#d0582f; }
+  #wp2-page .audio-btn.so-btn { color:#6a3fae; }
+  .audio-btn.so-btn[hidden] { display:none; }
+  /* A sentence read aloud: the word being said is marked, but only on a
+     phone that reports where each word starts. */
+  .sentence-text .sw { border-radius:6px; transition:background-color 0.12s, box-shadow 0.12s; }
+  .sentence-text .sw.on { background:#ffe58a; box-shadow:0 0 0 3px #ffe58a; }
+  @media (prefers-reduced-motion: reduce) {
+    .letter-tiles, .letter-tiles .tile, .tile-labels, .sentence-text .sw { transition:none; }
+  }
+
   .tile-labels { display:flex; justify-content:center; gap:8px; margin-bottom:8px; }
   .tile-label-item { width:68px; text-align:center; font-size:0.68rem; font-weight:800; letter-spacing:1.5px; text-transform:uppercase; }
   .tile-label-item.bl { color:var(--accent1); }
@@ -1468,9 +1494,14 @@
       <div class="letter-tiles" id="wp1-tiles"></div>
       <div class="word-emoji-display" id="wp1-emoji"></div>
       <div class="word-translation" id="wp1-translation"></div>
-      <button class="audio-btn" id="wp1-audioBtn" onclick="speakCurrent('wp1')">
-        <span>🔊</span> <span id="wp1-audioLbl">Hear the word</span>
-      </button>
+      <div class="audio-row">
+        <button class="audio-btn" id="wp1-audioBtn" onclick="speakCurrent('wp1')">
+          <span>🔊</span> <span id="wp1-audioLbl">Hear the word</span>
+        </button>
+        <button class="audio-btn so-btn" id="wp1-soBtn" onclick="soundItOut('wp1')" hidden>
+          <span>🧩</span> <span>Sound it out</span>
+        </button>
+      </div>
       <div class="speed-row">
         <span class="speed-label">Speed:</span>
         <div class="speed-btns">
@@ -1510,9 +1541,14 @@
       <div class="letter-tiles" id="wp2-tiles"></div>
       <div class="word-emoji-display" id="wp2-emoji"></div>
       <div class="word-translation" id="wp2-translation"></div>
-      <button class="audio-btn" id="wp2-audioBtn" onclick="speakCurrent('wp2')">
-        <span>🔊</span> <span id="wp2-audioLbl">Hear the word</span>
-      </button>
+      <div class="audio-row">
+        <button class="audio-btn" id="wp2-audioBtn" onclick="speakCurrent('wp2')">
+          <span>🔊</span> <span id="wp2-audioLbl">Hear the word</span>
+        </button>
+        <button class="audio-btn so-btn" id="wp2-soBtn" onclick="soundItOut('wp2')" hidden>
+          <span>🧩</span> <span>Sound it out</span>
+        </button>
+      </div>
       <div class="speed-row">
         <span class="speed-label">Speed:</span>
         <div class="speed-btns">
@@ -2443,6 +2479,7 @@ function isMobileDevice() {
    SECTION SWITCH
 ══════════════════════════════════════════ */
 function showSection(name, btn) {
+  soCancel(); swClear();
   document.querySelectorAll('.nav-tab').forEach(b => b.classList.remove('active'));
   btn.classList.add('active');
   document.querySelectorAll('.section-page').forEach(p => p.classList.remove('active'));
@@ -2947,6 +2984,7 @@ function renderWord(wp) {
   document.getElementById(wp + '-prev').disabled = s.wordIdx === 0;
   document.getElementById(wp + '-next').disabled = s.wordIdx === fam.words.length - 1;
   s.seen.add(`${s.familyIdx}-${s.wordIdx}`);
+  soRefresh(wp);
 }
 
 /* ══════════════════════════════════════════
@@ -2977,6 +3015,123 @@ function renderGrid(wp) {
 /* ══════════════════════════════════════════
    NAVIGATE
 ══════════════════════════════════════════ */
+/* ══════════════ SOUND IT OUT ══════════════
+   Plays each tile's recorded sound in turn, lighting that tile, then closes
+   the tiles into one word and says it. Built so it can never teach anything
+   wrong:
+   - Only words where every sounding tile has a real recording. A word with a
+     spoken chunk (-tion, -ture, -ed) or no tile map gets no button at all.
+   - Silent tiles are skipped: no light, no sound.
+   - Web Audio, so the sounds after the first are not blocked as autoplay. If
+     the audio cannot start, or a sound fails or never ends, the whole run
+     stops and clears. Nothing lights without its sound.
+   - Any other action (a tile, Hear the word, Next, another section) stops it. */
+const SO = { token: 0, ctx: null, bufs: {}, src: null };
+function soPlan(wp) {
+  const families = wp === 'wp1' ? wp1Families : wp2Families;
+  const s = wpState[wp];
+  const fam = families[s.familyIdx];
+  const word = fam.words[s.wordIdx];
+  if (wp === 'wp1') {
+    const t = getWp1Tiles(word);
+    return t.every(x => x.wav) ? t.map(x => x.wav) : null;
+  }
+  if (fam.mode === 'split') return null;
+  const t = getWp2Tiles(word);
+  if (!t || t.some(x => x.w === null && x.tts)) return null;
+  if (t.map(x => x.d).join('') !== word) return null;
+  if (!t.some(x => x.w)) return null;
+  return t.map(x => x.w || null);           // null: a silent tile
+}
+function soSupported() { return !!(window.AudioContext || window.webkitAudioContext) && !!window.fetch; }
+function soRefresh(wp) {
+  soCancel();
+  const btn = document.getElementById(wp + '-soBtn');
+  if (btn) btn.hidden = !(soSupported() && soPlan(wp));
+}
+function soCancel() {
+  SO.token++;
+  if (SO.src) { try { SO.src.onended = null; SO.src.stop(); } catch (e) {} SO.src = null; }
+  document.querySelectorAll('.tile.so-lit').forEach(t => t.classList.remove('so-lit'));
+  document.querySelectorAll('.letter-tiles.so-blend').forEach(t => t.classList.remove('so-blend'));
+  document.querySelectorAll('.tile-labels.so-hide').forEach(t => t.classList.remove('so-hide'));
+  document.querySelectorAll('.so-btn.speaking').forEach(b => b.classList.remove('speaking'));
+}
+function soLoad(file) {
+  if (SO.bufs[file]) return Promise.resolve(SO.bufs[file]);
+  return fetch(AUDIO_BASE + file)
+    .then(r => { if (!r.ok) throw new Error('audio ' + r.status); return r.arrayBuffer(); })
+    .then(ab => new Promise((res, rej) => SO.ctx.decodeAudioData(ab, res, rej)))
+    .then(buf => (SO.bufs[file] = buf));
+}
+function soWait(ms) { return new Promise(r => setTimeout(r, ms)); }
+function soPlayBuf(buf, my) {
+  return new Promise((res, rej) => {
+    if (my !== SO.token) return rej(new Error('stopped'));
+    const src = SO.ctx.createBufferSource();
+    src.buffer = buf; src.connect(SO.ctx.destination);
+    // A sound that never reports its end is a sound that may not have played.
+    const guard = setTimeout(() => rej(new Error('no end')), buf.duration * 1000 + 800);
+    src.onended = () => { clearTimeout(guard); res(); };
+    SO.src = src; src.start();
+  });
+}
+function soundItOut(wp) {
+  soCancel();
+  const my = SO.token;
+  const plan = soPlan(wp);
+  const tilesEl = document.getElementById(wp + '-tiles');
+  const tiles = Array.from(tilesEl.children);
+  if (!plan || plan.length !== tiles.length || !soSupported()) return;
+  const btn = document.getElementById(wp + '-soBtn');
+  const labels = document.getElementById(wp + '-labels');
+  try {
+    if (!SO.ctx) SO.ctx = new (window.AudioContext || window.webkitAudioContext)();
+    // Lets the sounds play with an iPhone's ring switch on silent, as the
+    // tiles' own taps already do.
+    if (navigator.audioSession) navigator.audioSession.type = 'playback';
+    if (SO.ctx.state !== 'running') SO.ctx.resume();    // inside the tap
+  } catch (e) { return; }
+  btn.classList.add('speaking');
+  const gap = speechRate <= 0.6 ? 450 : speechRate <= 0.7 ? 320 : 180;
+  const stop = () => { if (my === SO.token) soCancel(); };
+  Promise.all(plan.map(f => f ? soLoad(f) : null))
+    .then(async bufs => {
+      if (my !== SO.token) return;
+      if (SO.ctx.state !== 'running') throw new Error('audio off');
+      for (let i = 0; i < tiles.length; i++) {
+        if (my !== SO.token) return;
+        if (!bufs[i]) continue;                         // silent: skipped
+        tiles[i].classList.add('so-lit');
+        await soPlayBuf(bufs[i], my);
+        tiles[i].classList.remove('so-lit');
+        await soWait(gap);
+      }
+      if (my !== SO.token) return;
+      tilesEl.classList.add('so-blend');
+      if (labels) labels.classList.add('so-hide');
+      await soWait(380);
+      if (my !== SO.token) return;
+      const families = wp === 'wp1' ? wp1Families : wp2Families;
+      const s = wpState[wp];
+      const utt = new SpeechSynthesisUtterance(families[s.familyIdx].words[s.wordIdx]);
+      utt.rate = speechRate; utt.pitch = 1.05;
+      applyVoice(utt);
+      utt.onend = utt.onerror = () => setTimeout(stop, 700);
+      speakUtterance(utt);
+      setTimeout(stop, 6000);                           // never left closed up
+      s.seen.add(`${s.familyIdx}-${s.wordIdx}`);
+    })
+    .catch(stop);
+}
+// A tap on any tile is the learner taking over.
+document.addEventListener('pointerdown', e => {
+  if (e.target.closest && e.target.closest('.letter-tiles')) soCancel();
+}, true);
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden') { soCancel(); swClear(); }
+});
+
 function navigate(wp, dir) {
   const families = wp === 'wp1' ? wp1Families : wp2Families;
   const s = wpState[wp];
@@ -2994,6 +3149,7 @@ function navigate(wp, dir) {
    AUDIO
 ══════════════════════════════════════════ */
 function speakCurrent(wp) {
+  soCancel();
   const families = wp === 'wp1' ? wp1Families : wp2Families;
   const s = wpState[wp];
   const word = families[s.familyIdx].words[s.wordIdx];
@@ -3066,6 +3222,7 @@ function openPractice(words, label) {
 }
 
 function openPracticeForWp(wp) {
+  soCancel();
   var families = wp === 'wp1' ? wp1Families : wp2Families;
   var fam = families[wpState[wp].familyIdx];
   var lbl = wp === 'wp1' ? ('Word group -' + fam.ending) : ('Word group ' + fam.ending);
@@ -4319,7 +4476,7 @@ function buildSentences() {
 
         var text = document.createElement('div');
         text.className = 'sentence-text';
-        text.appendChild(document.createTextNode(sent));
+        swFill(text, sent);
         var trEl = document.createElement('div');
         trEl.className = 'sentence-translation';
         trEl.dataset.trkey = sent;
@@ -4495,16 +4652,79 @@ function buildConversation() {
   });
 }
 
+/* ══════════════ WORD-BY-WORD SENTENCES ══════════════
+   Each word of a sentence is its own span, so the word being said can be
+   marked. The mark follows the phone's own report of where each word starts
+   (the speech engine's word boundaries). A phone that does not report them
+   gets no mark at all: nothing is guessed from timing. And if a report does
+   not land on a word of this sentence, or goes backwards, the mark is taken
+   off for the rest of that sentence rather than risk pointing at the wrong
+   word. */
+function swFill(el, sent) {
+  const re = /\S+/g; let m, last = 0;
+  while ((m = re.exec(sent))) {
+    if (m.index > last) el.appendChild(document.createTextNode(sent.slice(last, m.index)));
+    const w = document.createElement('span');
+    w.className = 'sw'; w.dataset.s = m.index; w.dataset.e = m.index + m[0].length;
+    w.textContent = m[0];
+    el.appendChild(w);
+    last = m.index + m[0].length;
+  }
+  if (last < sent.length) el.appendChild(document.createTextNode(sent.slice(last)));
+}
+let SW = null;   // { words, at, poll, tok }
+function swClear() {
+  if (!SW) return;
+  clearInterval(SW.poll);
+  SW.words.forEach(w => w.classList.remove('on'));
+  SW = null;
+}
+function swBoundary(state, e) {
+  if (SW !== state) return;
+  if (e.name && e.name !== 'word') return;
+  const ci = e.charIndex;
+  const i = state.words.findIndex(w => ci >= +w.dataset.s && ci < +w.dataset.e);
+  if (i < 0 || i < state.at) { swClear(); state.dead = true; return; }
+  if (i === state.at) return;
+  if (state.at >= 0) state.words[state.at].classList.remove('on');
+  state.words[i].classList.add('on');
+  state.at = i;
+}
 function speakSentence(text, btn) {
   if (!window.speechSynthesis) return;
+  swClear();
   var utt = new SpeechSynthesisUtterance(text);
   utt.rate = sentenceRate; utt.pitch = 1.0;
   applyVoice(utt);
-  if (btn) {
-    btn.classList.add('speaking');
-    utt.onend = utt.onerror = function() { btn.classList.remove('speaking'); };
+  var row = btn && btn.closest ? btn.closest('.sentence-row') : null;
+  var holder = row ? row.querySelector('.sentence-text') : null;
+  var words = holder ? Array.from(holder.querySelectorAll(':scope > .sw')) : [];
+  var state = null;
+  // Only when the words on screen are exactly the words being spoken.
+  if (words.length && words.map(function (w) { return w.textContent; }).join(' ')
+      === text.trim().split(/\s+/).join(' ')) {
+    state = { words: words, at: -1, poll: null, tok: 0 };
+    SW = state;
+    utt.onboundary = function (e) { swBoundary(state, e); };
   }
+  var end = function () { if (btn) btn.classList.remove('speaking'); if (state && SW === state) swClear(); };
+  if (btn) btn.classList.add('speaking');
+  utt.onend = utt.onerror = end;
   speakUtterance(utt);
+  if (state) {
+    state.tok = speakToken;
+    // Another press, or an engine that never says it ended, must not leave
+    // a word marked.
+    var quiet = 0;
+    state.poll = setInterval(function () {
+      if (SW !== state) return;
+      if (speakToken !== state.tok) { swClear(); return; }
+      var busy = window.speechSynthesis.speaking || window.speechSynthesis.pending;
+      quiet = busy ? 0 : quiet + 1;
+      if (quiet >= 6 && state.at >= 0) swClear();
+      if (quiet >= 40) swClear();
+    }, 250);
+  }
 }
 
 /* ══════════════════════════════════════════
@@ -4532,6 +4752,7 @@ var spStopSounds = null;
 try { spMode = localStorage.getItem('wl_spellMode') === 'tiles' ? 'tiles' : 'type'; } catch (e) {}
 
 function openSpellingForWp(wp) {
+  soCancel();
   var families = wp === 'wp1' ? wp1Families : wp2Families;
   var fam = families[wpState[wp].familyIdx];
   if (!fam) { alert('Choose a word group first.'); return; }
