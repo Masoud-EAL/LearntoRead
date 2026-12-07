@@ -3047,7 +3047,7 @@ if (SO_DEBUG && window.speechSynthesis) {
     return sp(u);
   };
   sy.cancel = function () { soDbg('voice cancel (speaking=' + sy.speaking + ' pending=' + sy.pending + ')'); return cn(); };
-  window.addEventListener('load', () => soDbg('sodebug on (build: pulse until tap). ' + navigator.userAgent));
+  window.addEventListener('load', () => soDbg('sodebug on (build: no iPhone). ' + navigator.userAgent));
 }
 
 /* ══════════════ SOUND IT OUT ══════════════
@@ -3086,7 +3086,13 @@ function soPlan(wp) {
   if (!t.some(x => x.w)) return null;
   return t.map(x => x.w || null);           // null: a silent tile
 }
-function soSupported() { return !!(window.AudioContext || window.webkitAudioContext) && !!window.fetch; }
+// Not on iPhones and iPads (an iPad can call itself a Mac). Tested on an
+// iPhone: the voice ignores the word when it is not asked for straight from a
+// tap, and once the voice has spoken, the letter recordings stop playing.
+// Every browser there runs on Safari's engine, so none of them is spared.
+const SO_APPLE_TOUCH = /iPhone|iPad|iPod/.test(navigator.userAgent) ||
+  (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+function soSupported() { return !SO_APPLE_TOUCH && !!(window.AudioContext || window.webkitAudioContext) && !!window.fetch; }
 function soRefresh(wp) {
   soCancel();
   const btn = document.getElementById(wp + '-soBtn');
