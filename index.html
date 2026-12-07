@@ -3133,8 +3133,12 @@ async function soundItOut(wp) {
   if (!plan || plan.length !== tiles.length || !soSupported()) return;
   const btn = document.getElementById(wp + '-soBtn');
   const labels = document.getElementById(wp + '-labels');
-  // A word the voice is still saying must not run on over the sounds.
-  try { window.speechSynthesis && window.speechSynthesis.cancel(); } catch (e) {}
+  // A word the voice is still saying must not run on over the sounds. Only
+  // then: cancelling an idle engine makes some phones ignore the next word.
+  try {
+    const sy = window.speechSynthesis;
+    if (sy && (sy.speaking || sy.pending)) sy.cancel();
+  } catch (e) {}
   btn.classList.add('speaking');
   // Every recording is asked for now, all at once, so the later ones are
   // already arriving while the first plays. Asked for one at a time, each
@@ -3159,12 +3163,29 @@ async function soundItOut(wp) {
     if (my !== SO.token) return;
     const families = wp === 'wp1' ? wp1Families : wp2Families;
     const s = wpState[wp];
-    const utt = new SpeechSynthesisUtterance(families[s.familyIdx].words[s.wordIdx]);
-    utt.rate = speechRate; utt.pitch = 1.05;
-    applyVoice(utt);
-    utt.onend = utt.onerror = () => setTimeout(stop, 700);
-    speakUtterance(utt);
-    setTimeout(stop, 6000);                             // never left closed up
+    // Let go of the sound player first: an iPhone can keep the voice quiet
+    // for as long as a media player is still held open.
+    if (SO.el) { try { SO.el.pause(); SO.el.removeAttribute('src'); SO.el.load(); } catch (e) {} }
+    const word = families[s.familyIdx].words[s.wordIdx];
+    const sayWord = () => {
+      const utt = new SpeechSynthesisUtterance(word);
+      utt.rate = speechRate; utt.pitch = 1.05;
+      applyVoice(utt);
+      utt.onstart = () => { heard = true; };
+      utt.onend = utt.onerror = () => setTimeout(stop, 700);
+      speakUtterance(utt);
+    };
+    let heard = false;
+    sayWord();
+    // The word is the point of the whole run. If the phone took the request
+    // and did nothing (not speaking, nothing queued, no start), ask once more.
+    setTimeout(() => {
+      if (my !== SO.token || heard) return;
+      const sy = window.speechSynthesis;
+      if (sy && (sy.speaking || sy.pending)) return;    // it is on its way
+      sayWord();
+    }, 2000);
+    setTimeout(stop, 7000);                             // never left closed up
     s.seen.add(`${s.familyIdx}-${s.wordIdx}`);
   } catch (e) { stop(); }
 }
