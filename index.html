@@ -443,12 +443,16 @@
   #wp1-page .audio-btn.so-btn { color:#d0582f; }
   #wp2-page .audio-btn.so-btn { color:#6a3fae; }
   .audio-btn.so-btn[hidden] { display:none; }
+  /* After Sound it out: Hear the word asks to be tapped. */
+  .audio-btn.so-invite { animation:soInvite 0.7s ease-in-out 3; }
+  @keyframes soInvite { 50% { transform:scale(1.08); box-shadow:0 0 0 6px rgba(255,201,60,0.6); } }
   /* A sentence read aloud: the word being said is marked, but only on a
      phone that reports where each word starts. */
   .sentence-text .sw { border-radius:6px; transition:background-color 0.12s, box-shadow 0.12s; }
   .sentence-text .sw.on { background:#ffe58a; box-shadow:0 0 0 3px #ffe58a; }
   @media (prefers-reduced-motion: reduce) {
     .letter-tiles, .letter-tiles .tile, .tile-labels, .sentence-text .sw { transition:none; }
+    .audio-btn.so-invite { animation:none; outline:3px solid #ffc93c; }
   }
 
   .tile-labels { display:flex; justify-content:center; gap:8px; margin-bottom:8px; }
@@ -3019,14 +3023,14 @@ function renderGrid(wp) {
    Plays each tile's recorded sound in turn, lighting that tile, then closes
    the tiles into one word and says it. Built so it can never teach anything
    wrong:
-   - Only words with a tile map whose first sound is a recording. A word
-     with no tile map gets no button at all.
+   - Only words where every sounding tile has a real recording. A word with a
+     spoken ending (-tion, -sion, -cian, -ture) or no tile map gets no button.
+   - The run ends with the tiles closed up and Hear the word inviting a tap;
+     it does not speak the word itself (see the end of soundItOut).
    - Silent tiles are skipped: no light, no sound.
    - The same kind of audio player as the tiles' own taps. One player is
      reused for every sound, and its first sound starts inside the tap: an
      iPhone only lets a player that a tap has started go on to play more.
-   - An ending with no recording (-tion, -sion, -cian, -ture) is said by the
-     voice, exactly as a tap on that tile already says it.
    - A tile lights when its sound has actually started playing, not before.
      If a sound does not start, fails, or never ends, the whole run stops and
      clears.
@@ -3043,16 +3047,10 @@ function soPlan(wp) {
   }
   if (fam.mode === 'split') return null;
   const t = getWp2Tiles(word);
-  if (!t) return null;
+  if (!t || t.some(x => x.w === null && x.tts)) return null;
   if (t.map(x => x.d).join('') !== word) return null;
-  // The first sound has to be a recording: it is the one that starts inside
-  // the tap and opens the player for the rest.
-  const first = t.find(x => x.w || x.tts);
-  if (!first || !first.w) return null;
-  // A recording, a spoken ending (-tion, -ture: there is no recording of
-  // those, so the voice says them, as a tap on that tile does), or null for a
-  // silent tile.
-  return t.map(x => x.w ? x.w : x.tts ? { tts: x.tts } : null);
+  if (!t.some(x => x.w)) return null;
+  return t.map(x => x.w || null);           // null: a silent tile
 }
 function soSupported() { return typeof window.Audio === 'function'; }
 function soRefresh(wp) {
@@ -3070,6 +3068,7 @@ function soCancel() {
   document.querySelectorAll('.letter-tiles.so-blend').forEach(t => t.classList.remove('so-blend'));
   document.querySelectorAll('.tile-labels.so-hide').forEach(t => t.classList.remove('so-hide'));
   document.querySelectorAll('.so-btn.speaking').forEach(b => b.classList.remove('speaking'));
+  document.querySelectorAll('.audio-btn.so-invite').forEach(b => b.classList.remove('so-invite'));
 }
 function soWait(ms) { return new Promise(r => setTimeout(r, ms)); }
 // Plays one recording on the shared player. The tile lights on 'playing' and
@@ -3107,23 +3106,6 @@ function soPlayOne(file, tile, my) {
     if (p && p.catch) p.catch(fail);
   });
 }
-// A spoken ending. The tile lights when the voice starts. A phone that never
-// reports a start still gets the sound, just no light. Nothing at all within
-// a few seconds ends the run.
-function soSayOne(text, tile, my) {
-  return new Promise((res, rej) => {
-    if (my !== SO.token) return rej(new Error('stopped'));
-    let over = false;
-    const finish = ok => { if (over) return; over = true; clearTimeout(guard); tile.classList.remove('so-lit'); ok ? res() : rej(new Error('voice')); };
-    const guard = setTimeout(() => finish(false), 5000);
-    const utt = new SpeechSynthesisUtterance(text);
-    utt.rate = speechRate; utt.pitch = 1.05;
-    utt.onstart = () => { if (!over && my === SO.token) tile.classList.add('so-lit'); };
-    utt.onend = () => finish(true);
-    utt.onerror = () => finish(false);
-    speakUtterance(utt);
-  });
-}
 async function soundItOut(wp) {
   soCancel();
   const my = SO.token;
@@ -3133,16 +3115,10 @@ async function soundItOut(wp) {
   if (!plan || plan.length !== tiles.length || !soSupported()) return;
   const btn = document.getElementById(wp + '-soBtn');
   const labels = document.getElementById(wp + '-labels');
-  // Safari on an iPhone refuses any speech that does not start inside a tap,
-  // until one utterance has started inside a tap. The word at the end of this
-  // run is spoken seconds after the tap, so on a fresh page it was refused in
-  // silence. An empty utterance here, inside the tap, lifts that for the page.
+  // A word the voice is still saying must not run on over the sounds.
   try {
     const sy = window.speechSynthesis;
-    if (sy) {
-      if (sy.speaking || sy.pending) sy.cancel();   // a word still being said
-      sy.speak(new SpeechSynthesisUtterance(''));
-    }
+    if (sy && (sy.speaking || sy.pending)) sy.cancel();
   } catch (e) {}
   btn.classList.add('speaking');
   // Every recording is asked for now, all at once, so the later ones are
@@ -3157,24 +3133,21 @@ async function soundItOut(wp) {
     for (let i = 0; i < tiles.length; i++) {
       if (my !== SO.token) return;
       if (!plan[i]) continue;                           // silent: skipped
-      if (plan[i].tts) await soSayOne(plan[i].tts, tiles[i], my);
-      else await soPlayOne(plan[i], tiles[i], my);
+      await soPlayOne(plan[i], tiles[i], my);
       await soWait(gap);
     }
     if (my !== SO.token) return;
     tilesEl.classList.add('so-blend');
     if (labels) labels.classList.add('so-hide');
-    await soWait(380);
-    if (my !== SO.token) return;
-    const families = wp === 'wp1' ? wp1Families : wp2Families;
-    const s = wpState[wp];
-    const utt = new SpeechSynthesisUtterance(families[s.familyIdx].words[s.wordIdx]);
-    utt.rate = speechRate; utt.pitch = 1.05;
-    applyVoice(utt);
-    utt.onend = utt.onerror = () => setTimeout(stop, 700);
-    speakUtterance(utt);
-    setTimeout(stop, 7000);                             // never left closed up
-    s.seen.add(`${s.familyIdx}-${s.wordIdx}`);
+    // The whole word is not spoken by itself here. Safari will not let a page
+    // speak on its own seconds after a tap once a recording has played, so on
+    // an iPhone it came out silent. Instead Hear the word asks to be tapped,
+    // and a tap is always heard.
+    btn.classList.remove('speaking');
+    const hear = document.getElementById(wp + '-audioBtn');
+    if (hear) { hear.classList.remove('so-invite'); void hear.offsetWidth; hear.classList.add('so-invite'); }
+    await soWait(2200);
+    stop();
   } catch (e) { stop(); }
 }
 // A tap on any tile is the learner taking over.
