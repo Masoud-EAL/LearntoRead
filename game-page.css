@@ -98,6 +98,17 @@ select.game-input{background:var(--card);text-align:left;cursor:pointer;}
   50%{box-shadow:0 6px 34px rgba(245,166,35,.75);}
 }
 @media (prefers-reduced-motion:reduce){.launch-begin{animation:none;}.btn{transition:none;}}
+/* The card arrives: label, picture, title and line rise in one after another,
+   once, in about half a second. Nothing here waits for it to be tapped. */
+.gp-launch>.launch-skill,.gp-launch>.launch-medallion,.gp-launch>.home-title,
+.gp-launch>.launch-sub,.gp-launch>.launch-free{animation:launchRise .5s cubic-bezier(.2,.8,.3,1) both;}
+.gp-launch>.launch-medallion{animation-name:launchPop;animation-delay:.06s;}
+.gp-launch>.home-title{animation-delay:.14s;}
+.gp-launch>.launch-sub{animation-delay:.22s;}
+.gp-launch>.launch-free{animation-delay:.3s;}
+@keyframes launchRise{from{opacity:0;transform:translateY(14px);}}
+@keyframes launchPop{from{opacity:0;transform:scale(.6);}70%{transform:scale(1.06);}}
+@media (prefers-reduced-motion:reduce){.gp-launch>*{animation:none !important;}}
 
 /* ── About, for teachers and tutors ── */
 .gp-about{max-width:720px;margin:0 auto;padding:32px 16px 24px;

@@ -153,6 +153,16 @@ body::after{content:'';position:fixed;inset:0;z-index:0;pointer-events:none;back
   background:var(--card);border:2px solid rgba(255,255,255,.10);
   box-shadow:0 12px 40px var(--lx-glow,rgba(233,69,96,.25));}
 .launch-sub{color:var(--muted);font-size:1rem;line-height:1.45;text-align:center;max-width:34ch;}
+/* The card arrives: label, picture, title and line rise in one after another,
+   once, in about half a second. Nothing here waits for it to be tapped. */
+.launch-col>.launch-skill,.launch-col>.launch-medallion,.launch-col>.home-title,
+.launch-col>.launch-sub{animation:launchRise .5s cubic-bezier(.2,.8,.3,1) both;}
+.launch-col>.launch-medallion{animation-name:launchPop;animation-delay:.06s;}
+.launch-col>.home-title{animation-delay:.14s;}
+.launch-col>.launch-sub{animation-delay:.22s;}
+@keyframes launchRise{from{opacity:0;transform:translateY(14px);}}
+@keyframes launchPop{from{opacity:0;transform:scale(.6);}70%{transform:scale(1.06);}}
+@media (prefers-reduced-motion:reduce){.launch-col>.launch-skill,.launch-col>.launch-medallion,.launch-col>.home-title,.launch-col>.launch-sub{animation:none !important;}}
 /* The settings, boxed so they read as one group of choices rather than as
    more of the page's own furniture. Narrower than the text above it: two
    number fields and a switch, nothing that wants width. */
@@ -1000,9 +1010,12 @@ body:has(#screen-solo-setup.active) .back-btn{position:absolute;}
 .result-gap-miss .wrong-answer{margin-right:0;}
 .result-points{font-family:'Fredoka One',cursive;font-size:1.4rem;color:var(--gold);font-variant-numeric:tabular-nums;}
 /* The points land: a quick swell and a gold glow once the count reaches them. */
-.result-points.pts-pop{animation:ptsPop .45s ease-out;}
+.result-points.pts-pop,.solo-final-right.pts-pop{animation:ptsPop .45s ease-out;}
+.solo-final-row{flex-direction:column;align-items:center;justify-content:center;gap:4px;text-align:center;}
+.solo-final-right{display:inline-block;font-family:'Fredoka One',cursive;font-size:1.5rem;color:var(--gold);font-variant-numeric:tabular-nums;}
+.solo-final-sub{font-family:'Fredoka One',cursive;font-size:1rem;color:var(--muted);}
 @keyframes ptsPop{0%{transform:scale(1);text-shadow:none;}40%{transform:scale(1.18);text-shadow:0 0 18px rgba(245,166,35,.85);}100%{transform:scale(1);text-shadow:0 0 6px rgba(245,166,35,.35);}}
-@media (prefers-reduced-motion:reduce){.result-points.pts-pop{animation:none;}}
+@media (prefers-reduced-motion:reduce){.result-points.pts-pop,.solo-final-right.pts-pop{animation:none;}}
 /* THE TWO ALIGNED ROWS — see spell-feedback.js.
    The answer on top, what the learner wrote underneath, one column per part
    of the word, so "where" is carried by position rather than by a colour a
@@ -1038,6 +1051,18 @@ button.sf-want:hover{transform:translateY(-2px);}
 .sf-col-extra{align-self:flex-end;}
 .sf-col-extra .sf-want{display:none;}
 .sf-col-extra .sf-got{border-color:var(--purple);border-style:dashed;color:var(--purple);}
+/* On the result screen the learner's own answer is there first, and the right
+   one arrives after it: a missed word becomes a short look at the right one.
+   'backwards' only, so nothing is held once it has landed (a tap on a letter
+   still lifts it). */
+#result-word .sf-want{animation:sfDrop .4s cubic-bezier(.2,.8,.3,1) backwards;animation-delay:calc(var(--i,0) * 80ms + 200ms);}
+#result-word .sf-badge{animation:sfFade .3s ease-out backwards;animation-delay:calc(var(--i,0) * 80ms + 450ms);}
+@keyframes sfDrop{from{opacity:0;transform:translateY(-16px) scale(.9);}}
+@keyframes sfFade{from{opacity:0;}}
+#result-word .correct-answer{display:inline-block;animation:ansIn .45s cubic-bezier(.2,.8,.3,1) .35s backwards,ansGlow 1.2s ease-out .45s;}
+@keyframes ansIn{from{opacity:0;transform:translateX(18px) scale(.9);}}
+@keyframes ansGlow{0%{text-shadow:0 0 0 rgba(0,200,83,0);}35%{text-shadow:0 0 16px rgba(0,200,83,.8);}100%{text-shadow:0 0 0 rgba(0,200,83,0);}}
+@media (prefers-reduced-motion:reduce){#result-word .sf-want,#result-word .sf-badge,#result-word .correct-answer{animation:none;}}
 .sf-col-extra .sf-badge{background:var(--purple);color:#fff;}
 .sf-gap{align-self:center;padding:0 1px;}
 .sf-gap-mark{font-size:1.3rem;color:var(--gold);font-weight:900;}
@@ -6538,6 +6563,8 @@ let timerInterval=null,timerLeft=30;
 let selectedQType='beginner';
 let answered=false,revealed=false;
 let myScore=0,myLastQIdx=-1;
+// Right and partly right answers in a one-player game, for its last screen.
+let soloRight=0,soloPartly=0;
 let answerListener=null,gameListener=null;
 const TIMER_DURATION=30;
 // Shop rounds need longer: the answer is built coin by coin, not typed once.
@@ -10409,7 +10436,7 @@ function startSoloGame(){
   soloQuestions=getQuestions(soloSelectedType,limit);
   if(!soloQuestions.length){showToast('No questions available!');return;}
   if(mcMode) attachMcChoices(soloQuestions,soloSelectedType);
-  soloQIdx=0; myScore=0;
+  soloQIdx=0; myScore=0; soloRight=0; soloPartly=0;
   setSoloExit(true);
   showStudentQuestion(soloQuestions[0],serverNow());
 }
@@ -10460,6 +10487,7 @@ function showSoloResult(submittedAns,correctAns,timeLeft,timedOut){
     pts=isOpenQ(currentStudentQ)?(tier==='correct'?100:0):spellPoints(tier,timeLeft);
   }
   myScore+=pts;
+  if(tier==='correct') soloRight++; else if(tier==='partial') soloPartly++;
   testRecord(tier,pts,timedOut,submittedAns);
   document.getElementById('result-icon').textContent=tier==='correct'?'🎉':tier==='partial'?'🌟':'😔';
   // Lets the stylesheet make room for a round whose answer is a picture.
@@ -10590,12 +10618,26 @@ function soloNextQuestion(){
 function showSoloFinal(){
   stopMusic();
   document.getElementById('lb-title').textContent='🎉 Practice Complete!';
-  document.getElementById('podium').innerHTML='<div class="podium-place p1" style="min-width:160px;"><div class="medal">🏆</div><div class="pname">You</div><div class="pscore">⭐'+myScore+'</div></div>';
-  document.getElementById('lb-list').innerHTML='<div class="lb-row" style="justify-content:center;font-family:\'Fredoka One\',cursive;font-size:1.1rem;color:var(--gold);">'+soloQuestions.length+' questions · '+myScore+' pts total</div>';
+  const n=soloQuestions.length;
+  document.getElementById('podium').innerHTML='<div class="podium-place p1" style="min-width:160px;"><div class="medal">🏆</div><div class="pname">You</div><div class="pscore" id="solo-final-pts">⭐'+myScore+'</div></div>';
+  document.getElementById('lb-list').innerHTML='<div class="lb-row solo-final-row"><span class="solo-final-right" id="solo-final-right">'+soloRight+' of '+n+' right</span>'
+    +(soloPartly?'<span class="solo-final-sub">'+soloPartly+' partly right</span>':'')
+    +'<span class="solo-final-sub">'+myScore+' pts total</span></div>';
   setLeaderboardControls('final');
   document.getElementById('play-again-btn').textContent='🔄 Practice Again';
   showScreen('screen-leaderboard');
   playWinnerFanfare();
+  // The right answers count up, then land with a glow. A burst only when most
+  // of the game was right: a hard game is not dressed up as a win.
+  const rightEl=document.getElementById('solo-final-right');
+  countUpText(rightEl,0,soloRight,k=>k+' of '+n+' right',Math.min(1200,300+soloRight*90),()=>{
+    void rightEl.offsetWidth; rightEl.classList.add('pts-pop');
+    if(n&&soloRight/n>=0.7){
+      const r=document.querySelector('#podium .medal').getBoundingClientRect();
+      burstConfetti(r.left+r.width/2,r.top+r.height/2,70);
+    }
+  });
+  countUpText(document.getElementById('solo-final-pts'),0,myScore,k=>'⭐'+k,1000);
 }
 
 /* ══════════════ TEST YOURSELF — the run ══════════════
@@ -13591,6 +13633,8 @@ function renderSpellResult(el,submitted,correct,tier){
       setTimeout(()=>slot.classList.remove('playing'),900);
     }
   });
+  // Each column's place in the word, so the right letters land one by one.
+  box.querySelectorAll('.sf-col').forEach((c,i)=>c.style.setProperty('--i',i));
   if(tier!=='correct'&&!submitted){
     const note=document.createElement('div');
     note.style.cssText='font-size:.78rem;color:var(--muted);margin-top:6px;';

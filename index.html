@@ -109,7 +109,12 @@
   .nav-tab:active, .level-tab:active, .menu-item:active, .menu-dots-btn:active,
   .share-btn:active, .menu-back:active, .alpha-card:active, .tappable:active,
   .teacher-game-btn:active, .wp-nav-btn:not(:disabled):active,
-  .practice-back:active, .spell-bank-tile:active {
+  .practice-back:active, .spell-bank-tile:active,
+  .example-pill:active, .phoneme-tile-btn:active, .word-chip:active, .family-btn:active,
+  .sentence-play-btn:active, .convo-answer-play-btn:active, .speed-opt:active,
+  .listen-play-btn:active, .playback-btn:active, .start-practice-btn:active,
+  .spell-check-btn:active, .spell-hint-btn:active, .spell-listen-btn:active,
+  .spell-mode-btn:active, .spell-secondary-btn:active {
     transform: scale(0.96);
     filter: brightness(0.94);
     transition-duration: 0s;
@@ -217,6 +222,12 @@
   .alpha-letter { font-family: 'Fredoka One', cursive; font-size: 2.4rem; line-height: 1; color: var(--teal); }
   .alpha-card.vowel .alpha-letter { color: var(--accent2); }
   .alpha-name { font-size: 0.78rem; font-weight: 700; color: var(--mid); margin-top: 4px; }
+  /* A tap shows the small letter beside the capital while the name is said,
+     so the two shapes are seen as one letter. */
+  .alpha-letter .low { display:inline-block; max-width:0; opacity:0; overflow:hidden; vertical-align:bottom;
+    transform:rotateY(90deg); transition:max-width 0.25s ease, opacity 0.2s ease, transform 0.3s ease, margin 0.25s ease; }
+  .alpha-card.playing .alpha-letter .low { max-width:1.2em; opacity:1; transform:none; margin-left:0.08em; }
+  @media (prefers-reduced-motion: reduce) { .alpha-letter .low { transition:none; transform:none; } }
 
   /* ════════════════════════════════
      SECTION 2 — LETTER SOUNDS
@@ -335,6 +346,11 @@
   .letter-block.vowel .example-pill.playing { background: var(--accent2); border-color: var(--accent2); }
   .sound-group + .sound-group .example-pill.playing { background: var(--accent4); border-color: var(--accent4); }
   .pill-emoji { font-size: 1.3em; line-height: 1; }
+  /* The letter that makes this sound, picked out while the word is said. */
+  .example-pill .pl { display:inline-block; border-radius:6px; padding:0 1px; transition:background-color 0.15s, color 0.15s; }
+  .example-pill.playing .pl { background:white; color:var(--dark); animation:plPop 0.35s ease-out; }
+  @keyframes plPop { 0% { transform:scale(1); } 50% { transform:scale(1.3); } 100% { transform:scale(1); } }
+  @media (prefers-reduced-motion: reduce) { .example-pill.playing .pl { animation:none; } }
   .custom-icon-emoji { height: 1em; width: 1em; vertical-align: middle; display: inline-block; object-fit: contain; }
   /* Body parts sit at emoji size by default, so a word chip keeps its shape
      and a row of pictures stays even. Where the picture stands alone as the
@@ -2697,7 +2713,7 @@ function buildNameGrid() {
   letterNames.forEach(item => {
     const card = document.createElement('div');
     card.className = 'alpha-card' + (item.vowel ? ' vowel' : '');
-    card.innerHTML = `<div class="alpha-letter">${item.l}</div><div class="alpha-name">"${item.name}"</div>`;
+    card.innerHTML = `<div class="alpha-letter">${item.l}<span class="low" aria-hidden="true">${item.l.toLowerCase()}</span></div><div class="alpha-name">"${item.name}"</div>`;
     card.onclick = () => {
       document.querySelectorAll('.alpha-card').forEach(c => c.classList.remove('playing'));
       card.classList.add('playing');
@@ -2758,11 +2774,18 @@ function buildSoundsSection() {
 
       const pills = document.createElement('div');
       pills.className = 'example-pills';
+      // The letters that make this group's sound: "ar" for the AR sound, else
+      // the letter itself. Only the first match is marked, because a second
+      // one can say something else (circle, enter, octopus).
+      const mark = entry.l === 'A' && /AR/.test(sg.label) ? 'ar' : entry.l.toLowerCase();
       sg.examples.forEach(word => {
         const pill = document.createElement('button');
         pill.className = 'example-pill';
         const em = emo(word);
-        pill.innerHTML = `<span>🔊</span>${word}${em ? '<span class="pill-emoji">' + em + '</span>' : ''}`;
+        const at = word.toLowerCase().indexOf(mark);
+        const shown = at < 0 ? word
+          : word.slice(0, at) + '<span class="pl">' + word.slice(at, at + mark.length) + '</span>' + word.slice(at + mark.length);
+        pill.innerHTML = `<span>🔊</span><span>${shown}</span>${em ? '<span class="pill-emoji">' + em + '</span>' : ''}`;
         pill.onclick = () => {
           block.querySelectorAll('.example-pill').forEach(p => p.classList.remove('playing'));
           pill.classList.add('playing');
