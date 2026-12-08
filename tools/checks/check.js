@@ -2815,6 +2815,375 @@ async function probe(ctx, bank, n) {
   });
 }
 
+/* ------------------------------------------------- the home page's own checks
+   These open index.html, not the game. The page is given a stand-in voice
+   instead of the machine's, because what is checked is what the page does
+   with a voice, and a real one would make the answer depend on the machine.
+   Kinds of voice:
+     talks    says everything, and reports where each word starts
+     silent   says everything, and reports no word positions
+     tapOnly  says only what is asked within a second of a tap, like Safari on
+              an iPhone, and drops the rest without a start or an error. */
+
+const FAKE_VOICE = kind => `(()=>{
+  const KIND=${JSON.stringify(kind)};
+  window.__asked=[]; window.__said=[]; window.__lastTap=-9999; window.__ev=[];
+  document.addEventListener('pointerdown',()=>{ window.__lastTap=performance.now(); },true);
+  const synth={speaking:false,pending:false,paused:false,
+    getVoices(){return [{name:'Test',lang:'en-AU',localService:true,default:true,voiceURI:'t'}];},
+    addEventListener(){},removeEventListener(){},onvoiceschanged:null,
+    cancel(){ (this._t||[]).forEach(clearTimeout); this._t=[]; this.speaking=false; },
+    resume(){}, pause(){},
+    speak(u){ this.cancel(); if(!u.text) return;
+      const tapped=performance.now()-window.__lastTap<1000;
+      window.__asked.push({text:u.text,tapped:tapped,at:Math.round(performance.now())});
+      if(KIND==='tapOnly'&&!tapped) return;
+      window.__said.push({text:u.text,at:Math.round(performance.now())});
+      this.speaking=true; const T=this._t=[];
+      const fire=(n,e)=>u.dispatchEvent(Object.assign(new Event(n),e||{}));
+      T.push(setTimeout(()=>fire('start'),20));
+      let t=60, re=/\\S+/g, m;
+      while((m=re.exec(u.text))){ if(KIND!=='silent') T.push(setTimeout(((c)=>()=>fire('boundary',{name:'word',charIndex:c}))(m.index),t)); t+=250; }
+      T.push(setTimeout(()=>{ this.speaking=false; fire('end'); },t)); }
+  };
+  Object.defineProperty(window,'speechSynthesis',{value:synth,configurable:true});
+  class U extends EventTarget{ constructor(t){super(); this.text=t; this.rate=1; this.pitch=1; this.volume=1; this.voice=null; this.lang='';}
+    set onend(f){this._oe=f; if(f) this.addEventListener('end',f);} get onend(){return this._oe||null;}
+    set onerror(f){this._er=f;} get onerror(){return this._er||null;}
+    set onstart(f){this._os=f; if(f) this.addEventListener('start',f);} get onstart(){return this._os||null;}
+    set onboundary(f){this._ob=f; if(f) this.addEventListener('boundary',f);} get onboundary(){return this._ob||null;} }
+  window.SpeechSynthesisUtterance=U;
+  const t0=performance.now();
+  new MutationObserver(ms=>ms.forEach(m=>{
+    const el=m.target; if(m.attributeName!=='class'||!el.classList) return;
+    const was=(m.oldValue||'').split(' ');
+    if(el.classList.contains('tile')){ const on=el.classList.contains('so-lit'); if(on!==was.includes('so-lit')&&on) window.__ev.push({k:'tile',t:el.textContent,at:Math.round(performance.now()-t0)}); }
+    if(el.classList.contains('sw')){ const on=el.classList.contains('on'); if(on&&!was.includes('on')) window.__ev.push({k:'word',t:el.textContent,at:Math.round(performance.now()-t0)}); }
+  })).observe(document,{subtree:true,attributes:true,attributeOldValue:true});
+})();`;
+
+const UA = {
+  chrome: 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36',
+  iphone: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.7 Mobile/15E148 Safari/604.1',
+  // An iPad asks for the desktop page and says it is a Mac.
+  ipad: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.7 Safari/605.1.15'
+};
+
+async function openHome(ctx, voice, ua, opts) {
+  const context = await ctx.browser.newContext({
+    userAgent: UA[ua || 'chrome'], viewport: { width: 400, height: 860 },
+    hasTouch: ua === 'ipad', reducedMotion: (opts && opts.reduced) ? 'reduce' : 'no-preference'
+  });
+  await context.addInitScript(FAKE_VOICE(voice));
+  if (ua === 'ipad') await context.addInitScript(() => Object.defineProperty(navigator, 'maxTouchPoints', { get: () => 5 }));
+  // Nothing outside the repo is fetched: fonts and counters are not what is checked.
+  await context.route(/^https?:\/\/(?!127\.0\.0\.1)/, r => r.abort());
+  const page = await context.newPage();
+  page.errs = [];
+  page.on('pageerror', e => page.errs.push('page error: ' + e.message));
+  await page.goto(ctx.base + '/index.html', { waitUntil: 'load' });
+  await page.waitForTimeout(500);
+  page.close2 = () => context.close();
+  return page;
+}
+const pause = (page, ms) => page.waitForTimeout(ms);
+
+/* Put Words 1 or 2 on a given word. */
+async function showWord(page, wp, word) {
+  const ok = await page.evaluate(([wp, word]) => {
+    const fams = wp === 'wp1' ? wp1Families : wp2Families;
+    for (let f = 0; f < fams.length; f++) {
+      const w = fams[f].words.indexOf(word);
+      if (w >= 0) { wpState[wp].familyIdx = f; wpState[wp].wordIdx = w; renderWord(wp); return true; }
+    }
+    return false;
+  }, [wp, word]);
+  if (!ok) bad('the word "' + word + '" is no longer in ' + wp + ', so a check that uses it must change');
+  return ok;
+}
+const leftOver = page => page.evaluate(() =>
+  document.querySelectorAll('.so-lit,.so-blend,.so-hide,.so-btn.speaking,.so-invite').length);
+
+check('soundout', 'Sound it out: every word has the recordings it needs, plays them in order, ends with the word, and is left clean', async ctx => {
+  // 1. The data: a word with no button, a tile with no recording, or a file
+  //    that is not on disk is what "only f lights up and no sound" was.
+  const page = await openHome(ctx, 'talks');
+  await page.click('.nav-tab.sec-words1'); await pause(page, 200);
+  const data = await page.evaluate(() => {
+    const out = { none: [], mismatch: [], files: {}, tts: 0, total: 0, noBtn: [], base: AUDIO_BASE };
+    for (const wp of ['wp1', 'wp2']) {
+      const fams = wp === 'wp1' ? wp1Families : wp2Families;
+      fams.forEach((f, fi) => f.words.forEach((w, wi) => {
+        wpState[wp].familyIdx = fi; wpState[wp].wordIdx = wi; renderWord(wp);
+        out.total++;
+        const plan = soPlan(wp);
+        if (!plan) { out.none.push(wp + ':' + w); return; }
+        if (plan.length !== document.getElementById(wp + '-tiles').children.length) out.mismatch.push(wp + ':' + w);
+        if (document.getElementById(wp + '-soBtn').hidden) out.noBtn.push(wp + ':' + w);
+        plan.forEach(p => { if (typeof p === 'string') out.files[p] = 1; else if (p && p.tts) out.tts++; });
+      }));
+    }
+    return out;
+  });
+  say('  ' + data.total + ' words in Words 1 and 2, ' + Object.keys(data.files).length + ' recordings used, ' + data.tts + ' spoken endings');
+  if (data.none.length) bad('no Sound it out plan for ' + data.none.length + ' words: ' + data.none.slice(0, 8).join(' '));
+  if (data.mismatch.length) bad('plan and tiles differ in length for ' + data.mismatch.slice(0, 8).join(' '));
+  if (data.noBtn.length) bad('the button is hidden on a word that has a plan: ' + data.noBtn.slice(0, 8).join(' '));
+  Object.keys(data.files).forEach(f => {
+    if (!fs.existsSync(path.join(ROOT, data.base, f))) bad('Sound it out names a recording that is not on disk: ' + f);
+  });
+  if (!(data.tts >= 15)) bad('spoken endings (-tion, -sion, -cian, -ture) are no longer in Sound it out: ' + data.tts + ' tiles');
+
+  // 2. A run: sounding tiles light in order, a silent tile never does, an
+  //    ending is said by the voice before the word, the word is said once at
+  //    the end, and nothing is left lit or closed up.
+  const runs = [['wp1', 'cat', ['c', 'a', 't'], 'cat'],
+                ['wp2', 'fine', ['f', 'i', 'n'], 'fine'],
+                ['wp2', 'station', ['s', 't', 'a'], 'station']];
+  for (const [wp, word, expectLit, expectSaid] of runs) {
+    await page.click(wp === 'wp1' ? '.nav-tab.sec-words1' : '.nav-tab.sec-words2'); await pause(page, 200);
+    if (!await showWord(page, wp, word)) continue;
+    await page.evaluate(() => { __said.length = 0; __ev.length = 0; });
+    await page.click('#' + wp + '-soBtn');
+    await pause(page, word === 'station' ? 7500 : 6000);
+    const r = await page.evaluate(() => ({ said: __said.map(s => s.text), lit: __ev.filter(e => e.k === 'tile').map(e => e.t), left: 0 }));
+    r.left = await leftOver(page);
+    say('  ' + word + ': lit ' + r.lit.join(' ') + ' | voice said ' + JSON.stringify(r.said) + ' | left over ' + r.left);
+    if (r.lit.slice(0, expectLit.length).join('') !== expectLit.join('')) bad(word + ': tiles lit as "' + r.lit.join(' ') + '", not "' + expectLit.join(' ') + '" first');
+    if (r.said[r.said.length - 1] !== expectSaid) bad(word + ': the run did not end with the word said; the voice said ' + JSON.stringify(r.said));
+    if (r.said.filter(t => t === expectSaid).length !== 1) bad(word + ': the whole word was said ' + r.said.filter(t => t === expectSaid).length + ' times, not once');
+    if (word === 'station' && r.said[0] !== 'shen') bad('station: the ending -tion was not said by the voice before the word: ' + JSON.stringify(r.said));
+    if (word === 'fine' && r.lit.length !== 3) bad('fine: ' + r.lit.length + ' tiles lit, so the silent e was sounded or a tile was skipped');
+    if (r.left) bad(word + ': ' + r.left + ' lit, closed-up or pulsing things left behind after the run');
+  }
+
+  // 3. Next sounds the new word out by itself, and any tap on a tile, the
+  //    word button or Next again takes the run over.
+  await page.click('.nav-tab.sec-words1'); await pause(page, 200);
+  await showWord(page, 'wp1', 'cat');
+  await page.evaluate(() => { __said.length = 0; });
+  await page.click('#wp1-next'); await pause(page, 500);
+  const started = await page.evaluate(() => document.querySelectorAll('.so-lit,.so-btn.speaking').length);
+  if (!started) bad('Next in Words 1 did not start Sound it out on the new word');
+  await page.click('#wp1-next'); await pause(page, 300);
+  const afterNext = await leftOver(page);
+  if (afterNext > 2) bad('Next while a run was going left ' + afterNext + ' things lit or closed up from the old word');
+  await pause(page, 6500);
+  if (await leftOver(page)) bad('after Next twice, something was left lit or closed up');
+  await page.click('.nav-tab.sec-words2'); await pause(page, 200);
+  await page.click('.nav-tab.sec-sentences'); await pause(page, 400);
+  if (await leftOver(page)) bad('leaving Words with a run going left something lit');
+  if (page.errs.length) page.errs.forEach(e => bad('Words: ' + e));
+  await page.close2();
+
+  // 4. A phone that drops speech not asked for from a tap. The word is asked
+  //    for at most twice, the button to hear it is left pulsing until it is
+  //    tapped, a page that has missed twice stops asking, and a tap is heard.
+  const t = await openHome(ctx, 'tapOnly');
+  await t.click('.nav-tab.sec-words1'); await pause(t, 200);
+  const rounds = [];
+  for (let i = 0; i < 3; i++) {
+    await t.evaluate(() => { __asked.length = 0; });
+    await t.click('#wp1-next', { force: true });
+    await pause(t, i < 2 ? 7000 : 5500);
+    rounds.push(await t.evaluate(() => ({
+      asked: __asked.filter(a => !a.tapped).length,
+      late: __asked.filter(a => !a.tapped && a.at > 0).length,
+      pulsing: document.getElementById('wp1-audioBtn').classList.contains('so-invite')
+    })));
+  }
+  say('  a phone that drops the word: asks ' + rounds.map(r => r.asked).join(', ') + ' | pulsing ' + rounds.map(r => r.pulsing).join(', '));
+  rounds.forEach((r, i) => { if (!r.pulsing) bad('a phone that drops the word: Hear the word was not left pulsing after Next #' + (i + 1)); });
+  if (rounds[0].asked > 2 || rounds[1].asked > 2) bad('a phone that drops the word was asked for it ' + rounds[0].asked + ' and ' + rounds[1].asked + ' times; the voice fallback should stop at once');
+  if (rounds[2].asked !== 0) bad('after two misses on a page the word was still asked for (' + rounds[2].asked + ' times)');
+  await pause(t, 2000);
+  if (!(await t.evaluate(() => document.getElementById('wp1-audioBtn').classList.contains('so-invite')))) bad('Hear the word stopped pulsing by itself before it was tapped');
+  await t.evaluate(() => { __said.length = 0; });
+  await t.click('#wp1-audioBtn', { force: true }); await pause(t, 700);
+  const tapped = await t.evaluate(() => ({ said: __said.length, pulsing: document.getElementById('wp1-audioBtn').classList.contains('so-invite') }));
+  if (!tapped.said) bad('tapping Hear the word on a phone that drops other speech was not heard');
+  if (tapped.pulsing) bad('Hear the word kept pulsing after it was tapped');
+  if (t.errs.length) t.errs.forEach(e => bad('tap-only voice: ' + e));
+  await t.close2();
+
+  // 5. iPhone and iPad: no Sound it out at all, Next only shows the word, and
+  //    Hear the word still works. (Tested on an iPhone: the voice drops the
+  //    word, and once it has spoken the recordings stop playing.)
+  for (const ua of ['iphone', 'ipad']) {
+    const p = await openHome(ctx, 'tapOnly', ua);
+    await p.click('.nav-tab.sec-words1'); await pause(p, 200);
+    const shown = await p.evaluate(() => [!document.getElementById('wp1-soBtn').hidden, !document.getElementById('wp1-soBtn').hidden]);
+    await p.evaluate(() => { __asked.length = 0; });
+    await p.click('#wp1-next', { force: true }); await pause(p, 700);
+    const s = await p.evaluate(() => ({ btn: !document.getElementById('wp1-soBtn').hidden, run: document.querySelectorAll('.so-lit,.so-blend,.so-btn.speaking').length, asked: __asked.length }));
+    if (s.btn) bad(ua + ': the Sound it out button is shown');
+    if (s.run || s.asked) bad(ua + ': Next started a run or asked the voice for something (' + s.run + ' lit, ' + s.asked + ' asked)');
+    await p.evaluate(() => { __said.length = 0; });
+    await p.click('#wp1-audioBtn', { force: true }); await pause(p, 600);
+    if (!(await p.evaluate(() => __said.length))) bad(ua + ': Hear the word was not heard');
+    p.errs.forEach(e => bad(ua + ': ' + e));
+    await p.close2();
+  }
+});
+
+check('wordlines', 'Sentences and Speaking: a spelled name is said letter by letter with pauses, and a word is marked only when the phone reports it', async ctx => {
+  const spelled = await openHome(ctx, 'talks');
+  // 1. What counts as a spelled name, and what does not.
+  const seg = await spelled.evaluate(() => {
+    const letters = t => spellSegments(t).filter(s => s.letter).map(s => s.text).join('');
+    return {
+      dash: letters('I spell my name D-A-V-I-D.'),
+      comma: letters('My name is spelled D, A, V, I, D.'),
+      two: letters('Say A-B now'), shirt: letters('He wears a T-shirt'),
+      plain: letters('My name is David Johnson.'), mr: letters('Mr A Smith lives here'),
+      pieces: spellSegments('I spell my name D-A-V-I-D.').map(s => s.text)
+    };
+  });
+  if (seg.dash !== 'DAVID') bad('"D-A-V-I-D" is split into "' + seg.dash + '" instead of D A V I D');
+  if (seg.comma !== 'DAVID') bad('"D, A, V, I, D" is split into "' + seg.comma + '"');
+  if (seg.two || seg.shirt || seg.plain || seg.mr) bad('ordinary text was taken for a spelled name: ' + JSON.stringify([seg.two, seg.shirt, seg.plain, seg.mr]));
+  say('  pieces: ' + JSON.stringify(seg.pieces));
+
+  // 2. Said letter by letter, by the letter's name, with a pause after each.
+  await spelled.click('.nav-tab.sec-sentences'); await pause(spelled, 300);
+  await spelled.evaluate(() => {
+    const row = [...document.querySelectorAll('.sentence-row')].find(r => /D-A-V-I-D/.test(r.textContent));
+    window.__row = row; row.querySelector('.sentence-play-btn').click();
+  });
+  await pause(spelled, 7000);
+  const said = await spelled.evaluate(() => __said.map(s => ({ t: s.text, at: s.at })));
+  const names = said.map(s => s.t);
+  say('  said: ' + JSON.stringify(names));
+  const want = ['I spell my name', 'dee', 'ay', 'vee', 'eye', 'dee'];
+  if (want.some((w, i) => !names[i] || names[i].replace(/\s+$/, '') !== w)) bad('a spelled name was not said as I spell my name / dee / ay / vee / eye / dee: ' + JSON.stringify(names));
+  const gaps = said.slice(1, 6).map((s, i, a) => i ? s.at - a[i - 1].at : null).filter(x => x);
+  if (gaps.some(g => g < 600)) bad('letters of a spelled name followed each other with too little pause: ' + gaps.join(', ') + ' ms between starts');
+  if (spelled.errs.length) spelled.errs.forEach(e => bad('Sentences: ' + e));
+  await spelled.close2();
+
+  // 3. A word is marked only when the phone reports where words start. A
+  //    phone that does not report them gets no mark, never a guessed one.
+  for (const [kind, expectMarks] of [['talks', true], ['silent', false]]) {
+    const p = await openHome(ctx, kind);
+    await p.click('.nav-tab.sec-sentences'); await pause(p, 300);
+    await p.evaluate(() => { __ev.length = 0; document.querySelector('.sentence-row .sentence-play-btn').click(); });
+    await pause(p, 3200);
+    const ev = await p.evaluate(() => ({ marks: __ev.filter(e => e.k === 'word').map(e => e.t), spoken: document.querySelector('.sentence-row .sentence-text').textContent.trim(), left: document.querySelectorAll('.sentence-text .sw.on').length }));
+    say('  ' + kind + ' voice: marked ' + JSON.stringify(ev.marks));
+    if (expectMarks) {
+      const words = ev.spoken.split(/\s+/).filter(Boolean);
+      if (ev.marks.length < 2 || ev.marks[0] !== words[0]) bad('a phone that reports words did not mark the first word of "' + ev.spoken + '": ' + JSON.stringify(ev.marks));
+      let at = -1; ev.marks.forEach(m => { const i = words.indexOf(m, at + 1); if (i < 0) bad('a marked word is out of order or not in the line: ' + m); else at = i; });
+    } else if (ev.marks.length) bad('a phone that reports no word positions was shown marks anyway: ' + JSON.stringify(ev.marks));
+    if (ev.left) bad(kind + ' voice: a word was still marked after the line ended');
+    p.errs.forEach(e => bad(kind + ' voice: ' + e));
+    await p.close2();
+  }
+});
+
+check('homefx', 'Alphabet and Letter Sounds: the small letter fits its card, and the letter that makes the sound is marked in every example word', async ctx => {
+  const p = await openHome(ctx, 'talks');
+  const a = await p.evaluate(() => {
+    const cards = [...document.querySelectorAll('.alpha-card')];
+    cards.forEach(c => c.classList.add('playing'));
+    return cards.map(c => ({ l: c.querySelector('.alpha-letter').firstChild.textContent,
+      low: (c.querySelector('.alpha-letter .low') || {}).textContent, over: c.scrollWidth > c.clientWidth + 1 }));
+  });
+  say('  ' + a.length + ' alphabet cards');
+  if (a.length !== 26) bad('the alphabet has ' + a.length + ' cards, not 26');
+  a.forEach(c => {
+    if (c.low !== c.l.toLowerCase()) bad('the card for ' + c.l + ' shows "' + c.low + '" as its small letter');
+    if (c.over) bad('the card for ' + c.l + ' is too narrow for the capital and the small letter together');
+  });
+  await p.click('.nav-tab.sec-sounds'); await pause(p, 300);
+  const s = await p.evaluate(() => [...document.querySelectorAll('.example-pill')].map(x => {
+    const m = x.querySelector('.pl'); const word = x.children[1] && x.children[1].textContent;
+    return { word, mark: m && m.textContent, block: x.closest('.letter-block').querySelector('.letter-block-letter').textContent };
+  }));
+  say('  ' + s.length + ' example words');
+  s.forEach(w => {
+    if (!w.mark) bad('"' + w.word + '" under ' + w.block + ' has no letter marked');
+    else if (!w.word.toLowerCase().includes(w.mark.toLowerCase())) bad('the mark in "' + w.word + '" is "' + w.mark + '", which is not in the word');
+    else if (w.mark.toLowerCase() !== w.block.toLowerCase() && w.mark.toLowerCase() !== 'ar') bad('"' + w.word + '" under ' + w.block + ' marks "' + w.mark + '"');
+  });
+  if (s.some(w => !w.word)) bad('an example word has lost its text');
+  p.errs.forEach(e => bad('home page: ' + e));
+  await p.close2();
+});
+
+check('gamefx', 'Game answers: points count to the right figure and never over a wrong answer, the jingle comes before the confetti, and the last screen counts right answers', async ctx => {
+  const page = await openApp(ctx.browser, ctx.base, 'signs');
+  const setup = () => page.evaluate(() => { soloMode = true; document.getElementById('solo-q-limit').value = '10'; startSoloGame(); });
+  await setup(); await page.waitForTimeout(300);
+
+  // 1. Right, then wrong straight after: the count of the right one must not
+  //    write over the wrong one ("+2470 points" on a miss).
+  const quick = await page.evaluate(async () => {
+    window.__order = []; const pj = playCorrectJingle, bc = burstConfetti;
+    playCorrectJingle = function () { __order.push('jingle'); return pj.apply(this, arguments); };
+    burstConfetti = function () { __order.push('burst'); return bc.apply(this, arguments); };
+    const q = currentStudentQ; answered = true; clearInterval(studentTimerInt);
+    showSoloResult(q.answer, q.answer, 10, false);
+    const order = __order.slice();
+    await new Promise(r => setTimeout(r, 120));
+    answered = true; showSoloResult('zzzz', q.answer, 10, false);
+    await new Promise(r => setTimeout(r, 1500));
+    return { order, pts: document.getElementById('result-points').textContent, total: document.getElementById('result-total').textContent };
+  });
+  say('  right then wrong: ' + JSON.stringify(quick));
+  if (quick.order[0] !== 'jingle') bad('the jingle is not started before the confetti is drawn: ' + quick.order.join(', '));
+  if (quick.pts !== 'No points this round') bad('a wrong answer shown straight after a right one reads "' + quick.pts + '"');
+
+  // 2. A right answer: the count ends on exactly the points the total gained.
+  const right = await page.evaluate(async () => {
+    const q = soloQuestions[soloQIdx]; const before = myScore; answered = true;
+    showSoloResult(q.answer, q.answer, 10, false);
+    await new Promise(r => setTimeout(r, 1500));
+    return { gained: myScore - before, pts: document.getElementById('result-points').textContent, total: document.getElementById('result-total').textContent, myScore };
+  });
+  const shown = Number((right.pts.match(/\+(\d+)/) || [])[1]);
+  if (shown !== right.gained) bad('the points shown (' + right.pts + ') are not the points gained (' + right.gained + ')');
+  if (right.total !== 'Your total: ' + right.myScore + ' pts') bad('the total shown (' + right.total + ') is not the score (' + right.myScore + ')');
+
+  // 3. The last screen: right answers counted, a burst only at 7 in 10 or better.
+  for (const [rightN, burst] of [[7, true], [4, false]]) {
+    await setup(); await page.waitForTimeout(200);
+    const fin = await page.evaluate(async rightN => {
+      const bc = burstConfetti; window.__bursts = 0; burstConfetti = function () { __bursts++; return bc.apply(this, arguments); };
+      for (let i = 0; i < 10; i++) {
+        soloQIdx = i; currentStudentQ = soloQuestions[i]; answered = true; clearInterval(studentTimerInt);
+        showSoloResult(i < rightN ? currentStudentQ.answer : 'zzzz', currentStudentQ.answer, 10, false);
+      }
+      __bursts = 0; showSoloFinal();
+      await new Promise(r => setTimeout(r, 2200));
+      return { text: document.getElementById('solo-final-right').textContent, bursts: __bursts, pts: document.getElementById('solo-final-pts').textContent, score: myScore };
+    }, rightN);
+    say('  ' + rightN + ' right of 10: ' + JSON.stringify(fin));
+    if (fin.text !== rightN + ' of 10 right') bad(rightN + ' right answers shown as "' + fin.text + '"');
+    if (!!fin.bursts !== burst) bad(rightN + ' of 10 right: ' + (fin.bursts ? 'a burst was drawn' : 'no burst') + ', expected ' + (burst ? 'one' : 'none'));
+    if (fin.pts !== '⭐' + fin.score) bad('the final points show "' + fin.pts + '", not ⭐' + fin.score);
+  }
+  [...new Set(page.errs)].forEach(e => bad('game: ' + e));
+  await page.close();
+
+  // 4. A phone set to reduce motion gets the final figures at once, no burst.
+  const rm = await ctx.browser.newContext({ reducedMotion: 'reduce', viewport: { width: 420, height: 860 } });
+  const rp = await rm.newPage(); const errs = [];
+  rp.on('pageerror', e => errs.push(e.message));
+  await rp.goto(ctx.base + '/game.html?mode=solo&game=signs', { waitUntil: 'domcontentloaded' });
+  await rp.waitForFunction(() => typeof ACSF_POOL !== 'undefined'); await rp.waitForTimeout(300);
+  const red = await rp.evaluate(() => {
+    soloMode = true; startSoloGame();
+    const q = currentStudentQ; answered = true; clearInterval(studentTimerInt);
+    showSoloResult(q.answer, q.answer, 10, false);
+    return { pts: document.getElementById('result-points').textContent, canvas: (document.getElementById('confettiCanvas') || {style: {}}).style.display };
+  });
+  if (!/^\+\d+ points/.test(red.pts) || /\+0 /.test(red.pts)) bad('reduced motion: the points were not final at once: ' + red.pts);
+  if (red.canvas === 'block') bad('reduced motion: confetti was drawn');
+  errs.forEach(e => bad('reduced motion: ' + e));
+  await rm.close();
+});
+
 /* -------------------------------------------------------------------- main */
 
 async function main() {
