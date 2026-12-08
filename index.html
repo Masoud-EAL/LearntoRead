@@ -3022,8 +3022,8 @@ function renderGrid(wp) {
 /* ══════════════ SOUND IT OUT ══════════════
    Plays each tile's recorded sound in turn, lighting that tile, then closes
    the tiles into one word and says it.
-   - Only words where every sounding tile has a real recording. A word with a
-     spoken ending (-tion, -sion, -cian, -ture) or no tile map gets no button.
+   - Only words with a tile map. An ending with no recording (-tion, -sion,
+     -cian, -ture) is said by the voice, as a tap on that tile says it.
    - Silent tiles are skipped: no light, no sound.
    - The sounds play through Web Audio, as the game's do. A plain audio
      player was tried instead, and on Safari it kept the voice from saying
@@ -3050,10 +3050,11 @@ function soPlan(wp) {
   }
   if (fam.mode === 'split') return null;
   const t = getWp2Tiles(word);
-  if (!t || t.some(x => x.w === null && x.tts)) return null;
+  if (!t) return null;
   if (t.map(x => x.d).join('') !== word) return null;
   if (!t.some(x => x.w)) return null;
-  return t.map(x => x.w || null);           // null: a silent tile
+  // A recording, a spoken ending ({tts}), or null for a silent tile.
+  return t.map(x => x.w ? x.w : x.tts ? { tts: x.tts } : null);
 }
 // Not on iPhones and iPads (an iPad can call itself a Mac). Tested on an
 // iPhone: the voice ignores the word when it is not asked for straight from a
@@ -3100,6 +3101,23 @@ function soLoad(file) {
   return SO.bufs[file];
 }
 function soWait(ms) { return new Promise(r => setTimeout(r, ms)); }
+// A spoken ending. The tile lights when the voice starts; nothing heard within
+// a few seconds ends the run, so a tile is never left lit in silence.
+function soSayOne(text, tile, my) {
+  return new Promise((res, rej) => {
+    if (my !== SO.token) return rej(new Error('stopped'));
+    let over = false;
+    const finish = ok => { if (over) return; over = true; clearTimeout(guard); tile.classList.remove('so-lit'); ok ? res() : rej(new Error('voice')); };
+    const guard = setTimeout(() => finish(false), 5000);
+    const utt = new SpeechSynthesisUtterance(text);
+    utt.rate = speechRate; utt.pitch = 1.05;
+    applyVoice(utt);
+    utt.onstart = () => { if (!over && my === SO.token) tile.classList.add('so-lit'); };
+    utt.onend = () => finish(true);
+    utt.onerror = () => finish(false);
+    speakUtterance(utt);
+  });
+}
 function soPlayBuf(buf, tile, my) {
   return new Promise((res, rej) => {
     if (my !== SO.token) return rej(new Error('stopped'));
@@ -3132,15 +3150,18 @@ async function soundItOut(wp) {
   const gap = speechRate <= 0.6 ? 450 : speechRate <= 0.7 ? 320 : 180;
   const stop = () => { if (my === SO.token) soCancel(); };
   // Every recording starts downloading now; each sound waits only for its own.
-  const loads = plan.map(f => f ? soLoad(f) : null);
+  const loads = plan.map(f => typeof f === 'string' ? soLoad(f) : null);
   loads.forEach(l => l && l.catch(() => {}));
   try {
     for (let i = 0; i < tiles.length; i++) {
       if (my !== SO.token) return;
       if (!plan[i]) continue;                           // silent: skipped
-      const buf = await loads[i];
-      if (my !== SO.token) return;
-      await soPlayBuf(buf, tiles[i], my);
+      if (plan[i].tts) { await soSayOne(plan[i].tts, tiles[i], my); }
+      else {
+        const buf = await loads[i];
+        if (my !== SO.token) return;
+        await soPlayBuf(buf, tiles[i], my);
+      }
       await soWait(gap);
     }
     if (my !== SO.token) return;
