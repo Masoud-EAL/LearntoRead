@@ -1,4 +1,4 @@
-const CACHE = 'learntoread-v62';
+const CACHE = 'learntoread-v63';
 
 // Core files — must all succeed or install fails
 const CORE = [
@@ -16,6 +16,8 @@ const CORE = [
   './game-page.css',
   './game-page.js',
   './site-menu.js',
+  './path.html',
+  './path.js',
   './silent-tip.js',
   './manifest.json',
   './icon-192.png',

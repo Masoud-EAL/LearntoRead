@@ -13,6 +13,7 @@
   var dark = me && me.getAttribute('data-theme') === 'dark';
 
   var ITEMS = [
+    ['🧭', 'My path', 'path.html'],
     ['🔤', 'Alphabet', 'index.html?section=alphabet'],
     ['✏️', 'Trace Letters', 'tracing.html'],
     ['🔊', 'Letter Sounds', 'index.html?section=sounds'],

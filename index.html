@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-path-chip>
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -133,6 +133,16 @@
     color: var(--accent1); letter-spacing: 1px; line-height: 1;
   }
   header h1 span { color: var(--accent2); }
+  .path-home { display:flex; align-items:center; gap:14px; max-width:520px; margin:10px auto 6px;
+    width:calc(100% - 32px); padding:14px 16px; border-radius:22px; text-decoration:none; color:#fff;
+    background:linear-gradient(135deg,var(--accent2),var(--teal)); box-shadow:0 8px 24px rgba(74,144,217,.35); }
+  .path-home:active { transform:scale(.98); }
+  .path-home-icon { font-size:2.4rem; line-height:1; }
+  .path-home-text { flex:1; display:flex; flex-direction:column; gap:2px; text-align:left; }
+  .path-home-title { font-family:'Fredoka One',cursive; font-size:1.55rem; line-height:1.1; }
+  .path-home-sub { font-weight:700; font-size:1rem; opacity:.95; }
+  .path-home-say { width:46px; height:46px; border-radius:50%; background:rgba(255,255,255,.25);
+    display:flex; align-items:center; justify-content:center; font-size:1.3rem; flex-shrink:0; }
   header p { margin-top: 6px; font-size: 0.97rem; color: var(--mid); font-weight: 600; }
 
   /* ── TOP NAV ── */
@@ -1395,6 +1405,7 @@
     <h2>Menu</h2>
   </div>
   <div class="menu-list">
+    <a class="menu-item" href="path.html"><span class="menu-icon">🧭</span> My path</a>
     <button class="menu-item" onclick="menuGo('alphabet')"><span class="menu-icon">🔤</span> Alphabet</button>
     <a class="menu-item" href="tracing.html"><span class="menu-icon">✏️</span> Trace Letters</a>
     <button class="menu-item" onclick="menuGo('sounds')"><span class="menu-icon">🔊</span> Letter Sounds</button>
@@ -1413,6 +1424,18 @@
   <h1>Word<span>Link</span></h1>
   <p>Learn to read English · Free phonics practice for adults</p>
 </header>
+
+<!-- My path: the one thing to do next, for a learner who cannot read the
+     menu. path.js fills in Start here or Continue; without it the link still
+     opens the path. -->
+<a class="path-home" id="path-home" href="path.html">
+  <span class="path-home-icon" aria-hidden="true">🧭</span>
+  <span class="path-home-text">
+    <span class="path-home-title">Start here</span>
+    <span class="path-home-sub">Your next step</span>
+  </span>
+  <span class="path-home-say" role="button" aria-label="Hear it">🔊</span>
+</a>
 
 <div class="top-nav">
   <button class="nav-tab sec-alphabet active" onclick="showSection('alphabet',this)">🔤 Alphabet</button>
@@ -1981,6 +2004,7 @@
      locale. First, because phonics.js and the app below both speak through it. -->
 <script src="speech.js"></script>
 <script src="silent-tip.js" defer></script>
+<script src="path.js" defer></script>
 <!-- Word families and grapheme→recording maps, shared with game.html -->
 <script src="phonics.js"></script>
 <script src="spell-feedback.js"></script>

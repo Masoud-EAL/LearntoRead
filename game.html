@@ -2425,6 +2425,7 @@ select.game-input{cursor:pointer;background:var(--card);color:var(--text);}
     <div class="podium" id="podium"></div>
     <div class="lb-list scrollable" id="lb-list"></div>
     <div id="lb-controls-final" style="display:flex;gap:12px;flex-wrap:wrap;justify-content:center;margin-top:4px;">
+      <a class="btn btn-gold btn-lg" id="path-next-btn" href="path.html" style="display:none;text-decoration:none;">🧭 Continue</a>
       <button class="btn btn-teal" id="play-again-btn" onclick="playAgain()">🔄 Play Again</button>
       <button class="btn btn-ghost" id="home-btn" onclick="leaveFinalBoard()">🏠 Home</button>
     </div>
@@ -2686,6 +2687,7 @@ select.game-input{cursor:pointer;background:var(--card);color:var(--text);}
            Only after a level check. An ordinary Test Yourself run reaches six
            or seven of the twelve indicators, and a profile built from that is
            the half-honest thing this button exists to avoid. -->
+      <button class="btn btn-teal btn-lg test-path-btn" onclick="pathFromLevelCheck()">🧭 Start my path</button>
       <button class="btn btn-ghost btn-sm test-acsf-btn" onclick="openAcsfPanel()">📋 For your teacher</button>
       <button class="btn btn-ghost btn-sm" onclick="quitTestGame()">← Choose another game</button>
     </div>
@@ -8047,6 +8049,8 @@ function podiumPlayers(players){
    mid-game controls, or — for a student — no controls at all, just a note that
    they are still in the game. */
 function setLeaderboardControls(which){
+  const pathBtn=document.getElementById('path-next-btn');
+  if(pathBtn) pathBtn.style.display='none';
   const map={final:'lb-controls-final',mid:'lb-controls-mid',student:'lb-controls-student'};
   Object.keys(map).forEach(k=>{
     const el=document.getElementById(map[k]);
@@ -10408,6 +10412,7 @@ function startSoloGame(){
   const limit=parseInt(document.getElementById('solo-q-limit').value)||10;
   soloQuestions=getQuestions(soloSelectedType,limit);
   if(!soloQuestions.length){showToast('No questions available!');return;}
+  pathTally=pathStepFor(soloSelectedType)?{right:0,total:0}:null;
   if(mcMode) attachMcChoices(soloQuestions,soloSelectedType);
   soloQIdx=0; myScore=0;
   setSoloExit(true);
@@ -10461,6 +10466,7 @@ function showSoloResult(submittedAns,correctAns,timeLeft,timedOut){
   }
   myScore+=pts;
   testRecord(tier,pts,timedOut,submittedAns);
+  if(pathTally&&!testActive()){ pathTally.total++; if(tier==='correct') pathTally.right++; }
   document.getElementById('result-icon').textContent=tier==='correct'?'🎉':tier==='partial'?'🌟':'😔';
   // Lets the stylesheet make room for a round whose answer is a picture.
   document.getElementById('screen-student-result').dataset.round=currentStudentQ?currentStudentQ.type:'';
@@ -10594,8 +10600,48 @@ function showSoloFinal(){
   document.getElementById('lb-list').innerHTML='<div class="lb-row" style="justify-content:center;font-family:\'Fredoka One\',cursive;font-size:1.1rem;color:var(--gold);">'+soloQuestions.length+' questions · '+myScore+' pts total</div>';
   setLeaderboardControls('final');
   document.getElementById('play-again-btn').textContent='🔄 Practice Again';
+  pathReport();
   showScreen('screen-leaderboard');
   playWinnerFanfare();
+}
+
+/* ── MY PATH ──
+   path.js remembers, for this tab, the step the learner opened from the path
+   (wl_path_step in sessionStorage). A practice game of the same type that
+   runs to the end is that step's result: it is written to wl_path_last for
+   the path page to pick up, and the final board offers the way back. The
+   path page is where the result is judged; nothing here knows the units. */
+let pathTally=null;
+function pathStepFor(type){
+  try{
+    const s=JSON.parse(sessionStorage.getItem('wl_path_step')||'null');
+    return s&&s.game&&s.game===type&&Date.now()-s.at<3*3600e3?s:null;
+  }catch(e){ return null; }
+}
+function pathReport(){
+  const s=pathTally&&pathStepFor(soloSelectedType);
+  if(!s||!pathTally.total) return;
+  try{
+    localStorage.setItem('wl_path_last',JSON.stringify({unit:s.unit,step:s.step,
+      right:pathTally.right,total:pathTally.total,at:Date.now()}));
+  }catch(e){ return; }
+  pathTally=null;
+  const b=document.getElementById('path-next-btn');
+  if(b) b.style.display='';
+}
+/* After a level check: what it showed for each kind of question, for the
+   path to choose where to start. Only the counts go, never the answers. */
+function pathFromLevelCheck(){
+  const live=TEST&&TEST.ev&&TEST.ev.asked?TEST.ev:null;
+  const qs=(live||((acsfLastRun()||{}).ev)||{}).qs||[];
+  const types={};
+  qs.forEach(function(q){
+    if(!q.type||q.open) return;
+    const t=types[q.type]||(types[q.type]={right:0,total:0});
+    t.total++; if(q.how==='correct') t.right++;
+  });
+  try{ localStorage.setItem('wl_path_place',JSON.stringify({at:Date.now(),types:types})); }catch(e){}
+  location.href='path.html';
 }
 
 /* ══════════════ TEST YOURSELF — the run ══════════════
@@ -10816,6 +10862,7 @@ function acsfNoteQuestion(step,q,r){
   const open=isOpenQ(q);
   TEST.ev.qs.push({
     game:gameNameFor(step&&step.type),
+    type:(step&&step.type)||'',
     label:sh.label||'', ask:sh.text||'', icon:sh.icon||'',
     heard:speechFor(q)||'',
     /* Four choices and a bank of tiles are both what the learner was given to
@@ -11830,6 +11877,10 @@ function showTestCard(score,final){
   // is, and it is the reason the class sat the check at all.
   scr.querySelectorAll('.test-acsf-btn').forEach(function(b){
     b.style.display=TEST.acsf?'':'none';
+  });
+  // My path starts from a level check sat alone; a class run has no path.
+  scr.querySelectorAll('.test-path-btn').forEach(function(b){
+    b.style.display=TEST.acsf&&TEST.mode!=='class'?'':'none';
   });
   document.getElementById('test-round-no').textContent=
     final?'Test finished'
